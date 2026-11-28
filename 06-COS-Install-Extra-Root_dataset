@@ -1,0 +1,929 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+print () {
+    echo -e "\n\033[1m> $1\033[0m\n"
+}
+
+# ─── Pre-flight Checks ──────────────────────────────────────
+if [[ $EUID -ne 0 ]]; then
+    echo "Error: Please run this script as root."
+    exit 1
+fi
+
+# Tests
+ls /sys/firmware/efi/efivars > /dev/null &&   \
+    ping ubuntu.com -c 1 > /dev/null &&    \
+    timedatectl set-ntp true > /dev/null &&   \
+    printf "Tests ok"
+
+# Install helpers
+print "Install helpers"
+apt update
+apt install -y debootstrap gdisk zfsutils-linux dosfstools arch-install-scripts
+
+modprobe zfs 2>/dev/null || true
+
+# ─── Interactive Disk & EFI Partition Selection ─────────────
+#echo "Select the disk containing your EFI partition and ZFS pool:"
+#mapfile -t DISKS < <(find /dev/disk/by-id/ -maxdepth 1 -mindepth 1 ! -name '*-part*' ! -name 'wwn-*' -printf '%f\n' | sort)
+
+#if [[ ${#DISKS[@]} -eq 0 ]]; then
+#    echo "Error: No disks found in /dev/disk/by-id/."
+#    exit 1
+#fi
+
+#PS3="Select disk number: "
+#select ENTRY in "${DISKS[@]}"; do
+#    if [[ -n "${ENTRY:-}" ]]; then
+#        DISK="/dev/disk/by-id/${ENTRY}"
+#        echo "==> Selected disk: ${DISK}"
+#        break
+#    else
+#        echo "Invalid selection. Try again."
+#    fi
+#done
+
+#EFI_PART=""
+#for PART in "${DISK}"-part*; do
+#    if [[ -e "$PART" ]] && [[ "$(blkid -s TYPE -o value "$PART" 2>/dev/null)" == "vfat" ]]; then
+#        EFI_PART="$PART"
+#        break
+#    fi
+#done
+
+#if [[ -z "$EFI_PART" ]]; then
+#    echo "Error: Could not automatically find a vfat/EFI partition on ${DISK}."
+#    exit 1
+#fi
+
+#echo "==> Detected EFI partition: ${EFI_PART}"
+
+# ─── Set name of source storage pool ───────────────────────────────────────────────────
+print "Set name of your existing ZFS storage pool"
+echo ""
+echo "═══════════════════════════════════════════════════════════════════════════════════"
+echo "  ZFS STORAGE POOL"
+echo "  Source pool dataset configuration; typing name of the source storage pool:"
+echo "  (Default: zroot [zroot/ROOT/ubu1])"
+echo "═══════════════════════════════════════════════════════════════════════════════════"
+echo ""
+
+while true; do
+    echo "Confirm by pressing Enter or typing your choice:"
+    read -r -p "Pool_Name [zroot]: " POOL_NAME
+    POOL_NAME=${POOL_NAME:-zroot}
+
+    echo ""
+    echo "Name of the source storage pool is: $POOL_NAME"
+    echo ""
+
+    read -r -p "Apply? [y/N]: " confirm
+    if [[ "$confirm" =~ ^[Yy]$ ]]; then
+        break
+    fi
+
+    echo "Re-entering..."
+    echo ""
+done
+
+# ─── Import Pool & Load Key Interactively ───────────────────
+echo "==> Importing pool '${POOL_NAME}' without mounting existing datasets..."
+
+print "Reimport ZFS storage pool"
+if zpool status "${POOL_NAME}" &>/dev/null
+then
+  zpool export "${POOL_NAME}"
+fi
+zpool import -d /dev/disk/by-id -R /mnt "${POOL_NAME}" -N -f
+
+echo "==> Ensuring cachefile=none on '${POOL_NAME}'..."
+zpool set cachefile=none "${POOL_NAME}"
+
+print "Load ZFS keys"
+echo "==> Unlocking '${POOL_NAME}' (enter your pool passphrase)..."
+zfs load-key -L prompt "${POOL_NAME}"
+
+# ─── 4. Interactive Source Dataset Selection ───────────────────
+mapfile -t DATASETS < <(zfs list -H -o name -d 1 "${POOL_NAME}/ROOT" | tail -n +2)
+
+if [[ ${#DATASETS[@]} -eq 0 ]]; then
+    echo "Error: No existing datasets found under ${POOL_NAME}/ROOT."
+    exit 1
+fi
+
+echo ""
+echo "Select your existing root dataset (Default: ubu0) to copy zroot.key and hostid from:"
+PS3="Select dataset number: "
+select SRC_DATASET in "${DATASETS[@]}"; do
+    if [[ -n "${SRC_DATASET:-}" ]]; then
+        echo "==> Selected source dataset: ${SRC_DATASET}"
+        break
+    else
+        echo "Invalid selection. Try again."
+    fi
+done
+
+# ─── Set extra root dataset ────────────────────────────────────────────────────────────
+print "Set extra root dataset"
+echo ""
+echo "═══════════════════════════════════════════════════════════════════════════════════"
+echo "  ROOT DATASET (extra) / BOOT ENVIRONMENT (extra) / ROOT FILESYSTEM DATASET (extra)"
+echo "  Root dataset configuration; typing name of the extra slash dataset:"
+echo "  (Default: ubu1 [zroot/ROOT/ubu1])"
+echo "═══════════════════════════════════════════════════════════════════════════════════"
+echo ""
+
+while true; do
+    echo "Confirm by pressing Enter or typing your choice:"
+    read -r -p "root_dataset [ubu1]: " ROOT_DATASET
+    ROOT_DATASET=${ROOT_DATASET:-ubu1}
+
+    echo ""
+    echo "Name of the extra slash dataset is: $ROOT_DATASET"
+    echo ""
+
+    read -r -p "Apply? [y/N]: " confirm
+    if [[ "$confirm" =~ ^[Yy]$ ]]; then
+        break
+    fi
+
+    echo "Re-entering..."
+    echo ""
+done
+
+echo "$ROOT_DATASET" > /tmp/root_dataset
+TARGET_DATASET="${POOL_NAME}/ROOT/${ROOT_DATASET}"
+
+# ─── Create & Mount Extra Root Dataset ────────────────────
+if zfs list "${TARGET_DATASET}" >/dev/null 2>&1; then
+    echo "Error: Target dataset '${TARGET_DATASET}' already exists. Aborting to prevent data loss."
+    exit 1
+fi
+
+echo "==> Creating and mounting '${TARGET_DATASET}'..."
+zfs create -o mountpoint=/ -o canmount=noauto "${TARGET_DATASET}"
+zfs mount "${TARGET_DATASET}"
+
+#echo "==> Mounting EFI partition (${EFI_PART}) at /mnt/boot/efi..."
+#mkdir -p /mnt/boot/efi
+#mount "${EFI_PART}" /mnt/boot/efi
+
+
+# ─── Set home and user dataset ───────────────────────────────────────────────
+print "Create home and user dataset / set your username"
+echo ""
+echo "════════════════════════════════════════════════════════════════"
+echo "  USER DATASET CONFIGURATION "
+echo "  Typing name of the user dataset respectively username:"
+echo "  (Default: chaos [zroot/ROOT/ubu1/home/chaos])"
+echo "════════════════════════════════════════════════════════════════"
+echo ""
+
+zfs create -o mountpoint=/home -o canmount=noauto "${TARGET_DATASET}/home"
+while true; do
+    echo "Confirm by pressing Enter or typing your choice:"
+
+    read -rp "Username [chaos]: " TARGET_USER
+    TARGET_USER="${TARGET_USER:-chaos}"
+    
+    echo ""
+    echo "  Name of the user dataset / user is: $TARGET_USER"
+    echo ""
+    read -rp "Apply? [y/N]: " confirm
+    
+    if [[ "$confirm" =~ ^[Yy]$ ]]; then
+            break
+    fi
+    echo "Re-entering..."
+    echo ""
+done
+
+    zfs create -o mountpoint="home/${TARGET_USER}" -o canmount=noauto "${TARGET_DATASET}/home/${TARGET_USER}"
+    echo "$TARGET_USER" > /tmp/user_name
+
+# ─── Copy Encryption Key & HostID from source root dataset ───────────────
+echo "==> Mounting '${SRC_DATASET}' read-only to copy keyfile and hostid..."
+mkdir -p /tmp/source_root_dataset /mnt/etc/zfs
+mount -t zfs -o ro,zfsutil "${SRC_DATASET}" /tmp/source_root_dataset
+
+cp /tmp/source_root_dataset/etc/zfs/zroot.key /mnt/etc/zfs/zroot.key
+chmod 000 /mnt/etc/zfs/zroot.key
+cp /tmp/source_root_dataset/etc/hostid /mnt/etc/hostid
+
+umount /tmp/source_root_dataset
+rmdir /tmp/source_root_dataset
+echo "==> Keyfile and hostid copied successfully."
+
+# Setup key caching in ZFSBootMenu
+print "Setup key caching in ZFSBootMenu"
+zfs set org.zfsbootmenu:keysource="${TARGET_DATASET}" "${TARGET_DATASET}"
+
+# Update device symlinks
+print "Update device symlinks"
+udevadm trigger
+
+# The "old" kernel links mess up zfsbootmenu generation, so remove them
+# Don't need them for an initial install anyway
+print "Remove old kernel links"
+rm /boot/vmlinuz.old /boot/initrd.img.old
+
+# ─── Bootstrap ───────────────────────────────────────────────
+print "minbase & essential boot packages in one pass"
+debootstrap \
+    --arch=amd64 \
+    --variant=minbase \
+    --include=apt,curl,vim,openssh-server,sudo,systemd,systemd-sysv,locales,keyboard-configuration,console-setup \
+    resolute \
+    /mnt \
+    https://ftp.uni-stuttgart.de/ubuntu
+
+# ─── Generate /etc/fstab (EFI only) ─────────────────────────
+echo "==> Generating /etc/fstab for EFI partition..."
+genfstab -U /mnt | grep -iE "efi|vfat" >> /mnt/etc/fstab
+
+# Generate fstab excluding ZFS entries
+#print "Generate fstab excluding ZFS entries"
+#genfstab -U /mnt | grep -v "zroot" | tr -s '\n' | sed 's/\/mnt//'  > /mnt/etc/fstab
+
+# ─── Create hostname ───────────────────────────────────────────────
+print "Set hostname"
+echo ""
+echo "════════════════════════════════════════════════════════════════"
+echo "  HOSTNAME CONFIGURATION; typing name of the hostname:"
+echo "  (Default: zubu1)"
+echo "════════════════════════════════════════════════════════════════"
+echo ""
+
+while true; do
+    echo "Confirm by pressing Enter or typing your choice:"
+    read -r -p "Hostname [zubu1]: " 
+    HOST_NAME=${HOST_NAME:-zubu1}
+
+    echo ""
+    echo "Name of the hostname is: $HOST_NAME"
+    echo ""
+
+    read -r -p "Apply? [y/N]: " confirm
+    if [[ "$confirm" =~ ^[Yy]$ ]]; then
+        break
+    fi
+
+    echo "Re-entering..."
+    echo ""
+done
+
+# Set hostname
+#read -r -p 'Please enter hostname : ' hostname
+echo "$HOST_NAME" > /mnt/etc/hostname
+
+# Configure /etc/hosts
+print "Configure hosts file"
+cat > /mnt/etc/hosts <<EOF
+#<ip-address>	<hostname.domain.org>	<hostname>
+127.0.0.1	    localhost   	        $HOST_NAME
+::1   		    localhost              	$HOST_NAME
+EOF
+
+# Copy files into the new install
+print "Copy files into the new install"
+cp /etc/resolv.conf /mnt/etc/
+
+# Copy TARGET_DATASET into the new install
+echo "$TARGET_DATASET" > /mnt/var/tmp/TARGET_DATASET
+
+# Copy TARGET_USER into the new install
+echo "$TARGET_USER" > /mnt/var/tmp/TARGET_USER
+
+# Prevent services from starting during install
+#tee /mnt/usr/sbin/policy-rc.d > /dev/null <<'EOF'
+#!/bin/sh
+#exit 101
+#EOF
+#chmod a+x /mnt/usr/sbin/policy-rc.d
+
+# ─── Configure & install inside chroot ──────────────────────
+# ═══════════════════════════════════════════════════════════════
+#  Ubuntu Server 26.04 — Chroot Setup (interactive)
+# ═══════════════════════════════════════════════════════════════
+
+arch-chroot /mnt /bin/bash <<'CHROOT'
+set -euo pipefail
+#export DEBIAN_FRONTEND=noninteractive
+
+# APT sources (DEB822)
+cat > /etc/apt/sources.list.d/ubuntu.sources <<EOF
+Types: deb
+URIs: https://ftp.uni-stuttgart.de/ubuntu
+Suites: resolute resolute-updates resolute-backports
+Components: main restricted universe multiverse
+Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
+
+Types: deb
+URIs: http://security.ubuntu.com/ubuntu
+Suites: resolute-security
+Components: main restricted universe multiverse
+Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
+EOF
+
+# Disable old location for sources
+FILE="/etc/apt/sources.list"
+
+if [ -f "$FILE" ]; then
+    sed -i 's/^/#/' "$FILE"
+else
+    echo "File '$FILE' does not exist."
+fi
+
+# Update the repository cache and system
+#apt-get update
+#apt-get upgrade
+
+# Hostname
+#read -r -p "Please enter hostname: " hostname < /dev/tty
+#echo "$hostname" > /etc/hostname
+#cat > /etc/hosts <<EOF
+##<ip-address>	<hostname.domain.org>	<hostname>
+#127.0.0.1	    localhost   	        $hostname
+#::1   		    localhost              	$hostname
+#EOF
+
+# Hostname
+#read -r -p "Please enter hostname: " HOSTNAME < /dev/tty
+#echo "${HOSTNAME}" > /etc/hostname
+#cat > /etc/hosts <<EOF
+#127.0.0.1 localhost
+#127.0.1.1 ${HOSTNAME}
+#::1       localhost ip6-localhost ip6-loopback
+#EOF
+
+# Suppress setlocale warnings (host env has locales chroot doesn't have yet)
+export LC_ALL=C
+unset LANG LC_CTYPE LC_MESSAGES LC_TIME LC_NUMERIC LC_MONETARY LC_COLLATE
+unset LC_PAPER LC_NAME LC_ADDRESS LC_TELEPHONE LC_MEASUREMENT LC_IDENTIFICATION
+
+exec 3</dev/tty
+
+# ─── 1. Timezone ───────────────────────────────────────────────
+echo ""
+echo "═══════════════════════════════════════════════════════════"
+echo "  Timezone configuration"
+echo "═══════════════════════════════════════════════════════════"
+echo ""
+
+ZONEINFO="/usr/share/zoneinfo"
+
+echo "Use Europe/Zurich as timezone?"
+read -rp "  [Y/n]: " answer <&3
+
+if [[ ! "$answer" =~ ^[Nn]$ ]]; then
+    ln -sf "$ZONEINFO/Europe/Zurich" /etc/localtime
+    echo "Timezone: Europe/Zurich"
+else
+	mapfile -t AREAS < <(ls -1p "$ZONEINFO" | grep '/$' | sed 's|/$||' | grep -vE '^(posix|right|leapseconds|localtime|UTC|GMT)$' | sort)
+	#mapfile -t AREAS < <(find "$ZONEINFO" -maxdepth 1 -mindepth 1 -type d -printf '%f\n' | grep -vE '^(posix|right)$' | sort)
+
+    echo ""
+    echo "Available areas:"
+    echo ""
+    for i in "${!AREAS[@]}"; do
+        printf "  %2d  %s\n" "$((i+1))" "${AREAS[$i]}"
+    done
+    echo ""
+
+    read -rp "Select area (number): " area_num <&3
+    AREA="${AREAS[$((area_num - 1))]}"
+
+    mapfile -t ZONES < <(ls -1 "$ZONEINFO/$AREA" | sort)
+
+    echo ""
+    echo "Zones in $AREA:"
+    echo ""
+    for i in "${!ZONES[@]}"; do
+        printf "  %3d  %s/%s\n" "$((i+1))" "$AREA" "${ZONES[$i]}"
+    done
+    echo ""
+
+    read -rp "Select zone (number): " zone_num <&3
+    ZONE="${ZONES[$((zone_num - 1))]}"
+
+    ln -sf "$ZONEINFO/$AREA/$ZONE" /etc/localtime
+    echo "Timezone: $AREA/$ZONE"
+fi
+
+# Timezone in chroot (no systemd D-Bus available)
+#timedatectl set-timezone Europe/Zurich
+
+## Verify the change
+#timedatectl | grep "Time zone"
+
+# ─── 2. Locale-gen: select locales to enable ───────────────────
+
+echo ""
+echo "═══════════════════════════════════════════════════════════"
+echo "  Locale settings"
+echo "═══════════════════════════════════════════════════════════"
+echo ""
+
+echo "Use de_CH.UTF8 (Swiss German; Switzerland) and en_US.UTF-8 (US English; United States) as locale setting?"
+read -rp "  [Y/n]: " answer <&3
+
+if [[ ! "$answer" =~ ^[Nn]$ ]]; then
+    sed -i 's/^# *\(de_CH.UTF-8 UTF-8\)/\1/' /etc/locale.gen
+	sed -i 's/^# *\(en_US.UTF-8 UTF-8\)/\1/' /etc/locale.gen
+    echo "Locale setting: Swiss German and US English"
+		locale-gen
+		echo "locale-gen done."
+else
+while true; do
+	mapfile -t LOCALES < <(grep -E '^\s*#?\s*\S+\.\S+\s+\S+' /etc/locale.gen)
+
+	echo "Available locales:"
+	echo ""
+	for i in "${!LOCALES[@]}"; do
+    	entry="${LOCALES[$i]#*#}"
+    	entry="$(echo "$entry" | xargs)"
+    	status=" "
+    	[[ "${LOCALES[$i]}" =~ ^# ]] && status="·"
+    	printf "  %s %2d  %s\n" "$status" "$((i+1))" "$entry"
+	done
+	echo ""
+	echo "  (· = currently commented out)"
+	echo ""
+
+	read -rp "Select locales to enable (numbers, space-separated): " selection <&3
+
+	for num in $selection; do
+    	idx=$((num - 1))
+    	if [[ -z "${LOCALES[$idx]}" ]]; then
+        	echo "  ⚠ Skipping invalid number: $num"
+        	continue
+    	fi
+    	entry="$(echo "${LOCALES[$idx]}" | sed 's/^#\s*//' | xargs)"
+    	sed -i "s/^# *(\(.*${entry}.*\))/\1/" /etc/locale.gen
+    	echo "  ✓ Enabled: $entry"
+	done
+
+	#echo ""
+	#read -rp "Run locale-gen now? [Y/n]: " confirm <&3
+	#if [[ ! "$confirm" =~ ^[Nn]$ ]]; then
+    #	locale-gen
+    #	echo "locale-gen done."
+	#fi
+
+	echo ""
+    read -rp "Run locale-gen now? [Y/n]: " confirm <&3
+
+    if [[ ! "$confirm" =~ ^[Nn]$ ]]; then
+		locale-gen
+		echo "locale-gen done."
+        break
+    fi
+    echo "Re-doing..."
+    echo ""
+done
+
+fi
+
+# ─── 3. Locale: set /etc/default/locale ────────────────────────
+
+echo ""
+echo "═══════════════════════════════════════════════════════════"
+echo "  Locale configuration"
+echo "═══════════════════════════════════════════════════════════"
+echo ""
+
+echo "Configure your locale settings: "
+echo "Default: Language (US English); locale settings (Swiss German)"
+echo ""
+
+while true; do
+    echo "Confirm by pressing Enter or typing your choice:"
+
+    read -rp "LANG [en_US.UTF-8]: " LANG <&3
+    LANG="${LANG:-en_US.UTF-8}"
+
+    read -rp "LC_MESSAGES [en_US.UTF-8]: " LC_MESSAGES <&3
+    LC_MESSAGES="${LC_MESSAGES:-en_US.UTF-8}"
+
+    read -rp "LC_TIME [de_CH.UTF-8]: " LC_TIME <&3
+    LC_TIME="${LC_TIME:-de_CH.UTF-8}"
+
+    read -rp "LC_NUMERIC [de_CH.UTF-8]: " LC_NUMERIC <&3
+    LC_NUMERIC="${LC_NUMERIC:-de_CH.UTF-8}"
+
+    read -rp "LC_MONETARY [de_CH.UTF-8]: " LC_MONETARY <&3
+    LC_MONETARY="${LC_MONETARY:-de_CH.UTF-8}"
+
+    read -rp "LC_COLLATE [de_CH.UTF-8]: " LC_COLLATE <&3
+    LC_COLLATE="${LC_COLLATE:-de_CH.UTF-8}"
+
+    read -rp "LC_PAPER [de_CH.UTF-8]: " LC_PAPER <&3
+    LC_PAPER="${LC_PAPER:-de_CH.UTF-8}"
+
+    read -rp "LC_NAME [de_CH.UTF-8]: " LC_NAME <&3
+    LC_NAME="${LC_NAME:-de_CH.UTF-8}"
+
+    read -rp "LC_ADDRESS [de_CH.UTF-8]: " LC_ADDRESS <&3
+    LC_ADDRESS="${LC_ADDRESS:-de_CH.UTF-8}"
+
+    read -rp "LC_TELEPHONE [de_CH.UTF-8]: " LC_TELEPHONE <&3
+    LC_TELEPHONE="${LC_TELEPHONE:-de_CH.UTF-8}"
+
+    read -rp "LC_MEASUREMENT [de_CH.UTF-8]: " LC_MEASUREMENT <&3
+    LC_MEASUREMENT="${LC_MEASUREMENT:-de_CH.UTF-8}"
+
+    read -rp "LC_IDENTIFICATION [de_CH.UTF-8]: " LC_IDENTIFICATION <&3
+    LC_IDENTIFICATION="${LC_IDENTIFICATION:-de_CH.UTF-8}"
+
+    echo ""
+    echo "  LANG=              $LANG"
+    echo "  LC_MESSAGES=       $LC_MESSAGES"
+    echo "  LC_TIME=           $LC_TIME"
+    echo "  LC_NUMERIC=        $LC_NUMERIC"
+    echo "  LC_MONETARY=       $LC_MONETARY"
+    echo "  LC_COLLATE=        $LC_COLLATE"
+    echo "  LC_PAPER=          $LC_PAPER"
+    echo "  LC_NAME=           $LC_NAME"
+    echo "  LC_ADDRESS=        $LC_ADDRESS"
+    echo "  LC_TELEPHONE=      $LC_TELEPHONE"
+    echo "  LC_MEASUREMENT=    $LC_MEASUREMENT"
+    echo "  LC_IDENTIFICATION= $LC_IDENTIFICATION"
+    echo ""
+    read -rp "Apply? [y/N]: " confirm <&3
+
+    if [[ "$confirm" =~ ^[Yy]$ ]]; then
+        break
+    fi
+    echo "Re-entering..."
+    echo ""
+done
+
+exec 3<&-
+
+## Debian-native update-locale script
+# Consult the update-locale() manual page.
+# Command: man 8 update-locale
+#update-locale
+
+cat <<EOF > /etc/default/locale
+# LOCALE CONFIGURATION FILE
+# Consult the locale(7) manual page.
+# Command: man 7 locale
+LANG="$LANG"
+LC_MESSAGES="$LC_MESSAGES"
+LC_TIME="$LC_TIME"
+LC_NUMERIC="$LC_NUMERIC"
+LC_MONETARY="$LC_MONETARY"
+LC_COLLATE="$LC_COLLATE"
+LC_PAPER="$LC_PAPER"
+LC_NAME="$LC_NAME"
+LC_ADDRESS="$LC_ADDRESS"
+LC_TELEPHONE="$LC_TELEPHONE"
+LC_MEASUREMENT="$LC_MEASUREMENT"
+LC_IDENTIFICATION="$LC_IDENTIFICATION"
+EOF
+chmod 644 /etc/default/locale
+echo "Done."   
+
+# ─── Keyboard ───────────────────────────────────────────────────
+
+echo ""
+echo "═══════════════════════════════════════════════════════════"
+echo "  Keyboard configuration"
+echo "═══════════════════════════════════════════════════════════"
+echo ""
+
+echo "Configure your keyboard: "
+echo "Default: Swiss German keyboard (pc105, ch, guess)"
+echo ""
+
+# ─── Keyboard (interactive, chroot via pipe/heredoc) ──────────
+# Open TTY on fd 3 (avoids repeating < /dev/tty on every read)
+exec 3</dev/tty
+
+while true; do
+	echo "Confirm by pressing Enter or typing your choice:"
+
+	read -rp "XKBMODEL [pc105]: " XKBMODEL <&3
+	XKBMODEL="${XKBMODEL:-pc105}"
+
+	read -rp "XKBLAYOUT [ch]: " XKBLAYOUT <&3
+	XKBLAYOUT="${XKBLAYOUT:-ch}"
+
+	read -rp "XKBVARIANT []: " XKBVARIANT <&3
+	XKBVARIANT="${XKBVARIANT:-}"
+
+	read -rp "XKBOPTIONS []: " XKBOPTIONS <&3
+	XKBOPTIONS="${XKBOPTIONS:-}"
+
+	read -rp "BACKSPACE [guess]: " BACKSPACE <&3
+	BACKSPACE="${BACKSPACE:-guess}"
+
+	echo ""
+	echo "  XKBMODEL=  $XKBMODEL"
+	echo "  XKBLAYOUT= $XKBLAYOUT"
+	echo "  XKBVARIANT=$XKBVARIANT"
+	echo "  XKBOPTIONS=$XKBOPTIONS"
+	echo "  BACKSPACE= $BACKSPACE"
+	echo ""
+	read -rp "Apply? [y/N]: " confirm <&3
+
+    if [[ "$confirm" =~ ^[Yy]$ ]]; then
+        break
+    fi
+    echo "Re-entering..."
+    echo ""
+done
+
+exec 3<&-   # close fd 3
+
+cat <<EOF > /etc/default/keyboard
+# KEYBOARD CONFIGURATION FILE
+# Consult the keyboard(5) manual page.
+# Command: man 5 keyboard
+
+XKBMODEL="$XKBMODEL"
+XKBLAYOUT="$XKBLAYOUT"
+XKBVARIANT="$XKBVARIANT"
+XKBOPTIONS="$XKBOPTIONS"
+BACKSPACE="$BACKSPACE"
+EOF
+
+echo "Done. Keymap will apply on first boot."
+
+# Set console keymap (virtual console / TTY)
+#localectl set-keymap ch
+#loadkeys ch 
+
+# Set X11/Wayland keymap with pc105 model (for graphical sessions)
+#localectl set-x11-keymap ch pc105
+
+## Verify
+#localectl status
+
+# ─── Console setup ──────────────────────────────────────────────
+
+echo ""
+echo "═══════════════════════════════════════════════════════════"
+echo "  Console setup"
+echo "═══════════════════════════════════════════════════════════"
+echo ""
+
+echo "Configure your console: "
+echo "Default: Console font – HiDPI (Terminus 16x32, UTF-8, Lat15)"
+echo ""
+
+# Open TTY on fd 3 (avoids repeating < /dev/tty on every read)
+exec 3</dev/tty
+
+while true; do
+	echo "Confirm by pressing Enter or typing your choice:"
+
+	read -rp "ACTIVE_CONSOLES [/dev/tty[1-6]]: " ACTIVE_CONSOLES <&3
+	ACTIVE_CONSOLES="${ACTIVE_CONSOLES:-/dev/tty[1-6]}"
+
+	read -rp "CHARMAP [UTF-8]: " CHARMAP <&3
+	CHARMAP="${CHARMAP:-UTF-8}"
+
+	read -rp "CODESET [Lat15]: " CODESET <&3
+	CODESET="${CODESET:-Lat15}"
+
+	read -rp "FONTFACE [Terminus]: " FONTFACE <&3
+	FONTFACE="${FONTFACE:-Terminus}"
+
+	read -rp "FONTSIZE [16x32]: " FONTSIZE <&3
+	FONTSIZE="${FONTSIZE:-16x32}"
+
+	echo ""
+	echo "  ACTIVE_CONSOLES=  $ACTIVE_CONSOLES"
+	echo "  CHARMAP=          $CHARMAP"
+	echo "  CODESET=          $CODESET"
+	echo "  FONTFACE=         $FONTFACE"
+	echo "  FONTSIZE=         $FONTSIZE"
+	echo ""
+	read -rp "Apply? [y/N]: " confirm <&3
+
+    if [[ "$confirm" =~ ^[Yy]$ ]]; then
+        break
+    fi
+    echo "Re-entering..."
+    echo ""
+done
+
+exec 3<&-   # close fd 3
+
+cat <<EOF > /etc/default/console-setup
+# CONSOLE CONFIGURATION FILE
+# Consult the console-setup(5) manual page.
+# Command: man 5 console-setup
+
+ACTIVE_CONSOLES="$ACTIVE_CONSOLES"
+CHARMAP="$CHARMAP"
+CODESET="$CODESET"
+FONTFACE="$FONTFACE"
+FONTSIZE="$FONTSIZE"
+EOF
+
+echo "Done. Console-setup will apply on first boot."
+
+# ─── Install ZFS + dracut + kernel ─────────────────────────────
+# 26.04: dracut is the default initramfs generator (no initramfs-tools)
+# zfs-dracut (NOT zfs-initramfs) provides the ZFS dracut module
+#apt-mark hold initramfs-tools
+
+# Install additional base packages
+apt-get update
+apt-get install -y --no-install-recommends \
+	linux-generic \
+	bash-completion \
+    cryptsetup \
+	dialog \
+	fonts-terminus \
+    fonts-terminus-otb \
+	gdisk \
+	iputils-ping \
+    iwd \
+    less \
+    lynx \
+ 	man-db \
+	manpages \
+	systemd-resolved \
+    wget \
+    xfonts-terminus \
+	xz-utils \
+	zstd
+
+# ─── Network ─────────────────────────────────────
+
+## Configure network
+#cat > /etc/netplan/99-dhcp-en.yaml <<'EOF'
+#network:
+#  version: 2
+#  renderer: networkd
+#  ethernets:
+#    en-dhcp:
+#      match:
+#        name: en*
+#      dhcp4: true
+#      dhcp4-overrides:
+#        use-dns: false
+#      dhcp6: true
+#      dhcp6-overrides:
+#        use-dns: false
+#      nameservers:
+#        addresses:
+#          - 1.1.1.1
+#          - 1.0.0.1
+#EOF
+
+#chmod 600 /etc/netplan/99-dhcp-en.yaml
+#netplan generate
+#netplan apply
+
+# Configure networking
+cat > /etc/systemd/network/10-enX.network <<'EOF'
+[Match]
+Name=en*
+
+[Network]
+DHCP=ipv4
+IPForward=yes
+
+[DHCP]
+UseDNS=no
+RouteMetric=10
+EOF
+
+cat > /etc/systemd/network/20-wlX.network <<'EOF'
+[Match]
+Name=wl*
+
+[Network]
+DHCP=ipv4
+IPForward=yes
+
+[DHCP]
+UseDNS=no
+RouteMetric=20
+EOF
+systemctl enable systemd-networkd
+systemctl disable systemd-networkd-wait-online
+
+cat > /etc/iwd/main.conf <<'EOF'
+[General]
+UseDefaultInterface=true
+EnableNetworkConfiguration=true
+EOF
+systemctl enable iwd
+
+# ─── Configure DNS via drop-in (recommended over sed) ──────────
+mkdir -p /etc/systemd/resolved.conf.d
+cat > /etc/systemd/resolved.conf.d/dns.conf <<'EOF'
+[Resolve]
+DNS=1.1.1.1
+FallbackDNS=8.8.8.8
+EOF
+
+# ─── Enable service ────────────────────────────────────────────
+systemctl enable systemd-resolved
+
+# Install required packages
+apt-get install -y \
+    apparmor-utils \
+    apparmor-profiles \
+    apparmor-profiles-extra \
+    audispd-plugins \
+	auditd \
+
+# Activate audit & apparmor
+systemctl enable apparmor
+#systemctl enable snapd.apparmor
+systemctl enable auditd
+systemctl enable audit-rules
+
+# ZFS Configuration
+# Install required packages
+apt-get install -y \
+dosfstools \
+dracut \
+zfs-dracut \
+zfsutils-linux \
+zfs-zed
+
+# ─── Enable ZFS services ───────────────────────────────────────
+systemctl enable zfs.target
+#systemctl enable zfs-import-cache
+systemctl enable zfs-import-scan
+systemctl enable zfs-mount
+systemctl enable zfs-import.target
+systemctl enable zfs-zed
+
+# ─── Dracut config for ZFS ─────────────────────────────────────
+# System initramfs (for normal boots / kernel upgrades)
+cat > /etc/dracut.conf.d/100-zfs.conf <<'EOF'
+nofsck="yes"
+add_dracutmodules+=" zfs "
+force_drivers+=" zfs "
+omit_dracutmodules+=" btrfs "
+add_dracutmodules+=" systemd "
+EOF
+
+echo 'install_items+=" /etc/zfs/zroot.key "' > /etc/dracut.conf.d/zfskey.conf
+#echo 'install_optional_items+=" /etc/zfs/keys/zroot.key "' > /etc/dracut.conf.d/zfs-keys.conf
+#echo 'install_optional_items+=" /etc/zfs/keys/zroot.key "' | tee /etc/dracut.conf.d/zfs-keys.conf
+
+# Regenerate initramfs
+dracut --force --regenerate-all
+
+# Target dataset
+TARGET_DATASET=$(cat /var/tmp/TARGET_DATASET)
+
+# Set cmdline
+zfs set org.zfsbootmenu:commandline="rw quiet nowatchdog zswap.enabled=0 lsm=landlock,lockdown,yama,integrity,apparmor,bpf audit=1 audit_backlog_limit=8192 maxcpus=1" "${TARGET_DATASET}"
+
+
+# ─── User ──────────────────────────────────────────────────────
+user=$(cat /var/tmp/TARGET_USER)
+
+# Add user for empty user directory
+useradd -M -d /home/${user} -s /bin/bash ${user}
+groupadd -r audit
+usermod -aG sudo,audit ${user}
+cp -rT /etc/skel /home/"${user}"
+chown -R "${user}":"${user}" /home/"${user}"
+zfs allow ${user} compression,mountpoint,create,mount,snapshot,destroy,send,receive,hold,release "${TARGET_DATASET}/home/${user}"
+
+#useradd -m -s /bin/bash -G sudo admin
+
+# Cleanup
+apt-get autoremove -y
+apt-get clean
+rm -rf /var/lib/apt/lists/*
+CHROOT
+
+# Set root passwd
+print "Set root password"
+arch-chroot /mnt /bin/passwd
+
+# Set user passwd
+print "Set user password"
+arch-chroot /mnt /bin/passwd "${TARGET_USER}"
+
+# ─── Symlink: systemd-resolved ─────────
+print "Symlink systemd-resolved"
+rm -f /mnt/etc/resolv.conf
+ln -s /run/systemd/resolve/stub-resolv.conf /mnt/etc/resolv.conf
+
+# Umount all parts
+print "Umount all parts"
+umount /mnt/boot/efi
+umount -n -R /mnt
+zfs unmount -a
+
+# Export zpool
+print "Export zpool"
+zpool export zroot
+
+# Finish
+echo -e "\e[32mAll OK"
