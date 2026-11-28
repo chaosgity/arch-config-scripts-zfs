@@ -101,7 +101,7 @@ echo "==> Ensuring cachefile=none on '${POOL_NAME}'..."
 zpool set cachefile=none "${POOL_NAME}"
 
 print "Load ZFS keys"
-echo "==> Unlocking '${POOL_NAME}' (enter your pool passphrase)..."
+print "==> Unlocking '${POOL_NAME}' (enter your pool passphrase)..."
 zfs load-key -L prompt "${POOL_NAME}"
 
 # ─── 4. Interactive Source Dataset Selection ───────────────────
@@ -113,7 +113,7 @@ if [[ ${#DATASETS[@]} -eq 0 ]]; then
 fi
 
 echo ""
-echo "Select your existing root dataset (Default: ubu0) to copy zroot.key and hostid from:"
+print "Select your existing root dataset (Default: ubu0) to copy zroot.key and hostid from:"
 PS3="Select dataset number: "
 select SRC_DATASET in "${DATASETS[@]}"; do
     if [[ -n "${SRC_DATASET:-}" ]]; then
@@ -130,14 +130,14 @@ echo ""
 echo "═══════════════════════════════════════════════════════════════════════════════════"
 echo "  ROOT DATASET (extra) / BOOT ENVIRONMENT (extra) / ROOT FILESYSTEM DATASET (extra)"
 echo "  Root dataset configuration; typing name of the extra slash dataset:"
-echo "  (Default: ubu1 [zroot/ROOT/ubu1])"
+echo "  (Default: cos1 [zroot/ROOT/cos1])"
 echo "═══════════════════════════════════════════════════════════════════════════════════"
 echo ""
 
 while true; do
     echo "Confirm by pressing Enter or typing your choice:"
-    read -r -p "root_dataset [ubu1]: " ROOT_DATASET
-    ROOT_DATASET=${ROOT_DATASET:-ubu1}
+    read -r -p "root_dataset [cos1]: " ROOT_DATASET
+    ROOT_DATASET=${ROOT_DATASET:-cos1}
 
     echo ""
     echo "Name of the extra slash dataset is: $ROOT_DATASET"
