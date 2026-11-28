@@ -65,7 +65,7 @@ echo ""
 echo "═══════════════════════════════════════════════════════════════════════════════════"
 echo "  ZFS STORAGE POOL"
 echo "  Source pool dataset configuration; typing name of the source storage pool:"
-echo "  (Default: zroot [zroot/ROOT/ubu1])"
+echo "  (Default: zroot [zroot/ROOT/cos1])"
 echo "═══════════════════════════════════════════════════════════════════════════════════"
 echo ""
 
