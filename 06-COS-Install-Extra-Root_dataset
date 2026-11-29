@@ -355,44 +355,6 @@ echo "$TARGET_USER" > /mnt/var/tmp/TARGET_USER
 
 arch-chroot /mnt /bin/bash <<'CHROOT'
 set -euo pipefail
-#export DEBIAN_FRONTEND=noninteractive
-
-# APT sources (DEB822)
-cat > /etc/apt/sources.list.d/ubuntu.sources <<EOF
-Types: deb
-URIs: https://ftp.uni-stuttgart.de/ubuntu
-Suites: resolute resolute-updates resolute-backports
-Components: main restricted universe multiverse
-Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
-
-Types: deb
-URIs: http://security.ubuntu.com/ubuntu
-Suites: resolute-security
-Components: main restricted universe multiverse
-Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
-EOF
-
-# Disable old location for sources
-FILE="/etc/apt/sources.list"
-
-if [ -f "$FILE" ]; then
-    sed -i 's/^/#/' "$FILE"
-else
-    echo "File '$FILE' does not exist."
-fi
-
-# Update the repository cache and system
-#apt-get update
-#apt-get upgrade
-
-# Hostname
-#read -r -p "Please enter hostname: " hostname < /dev/tty
-#echo "$hostname" > /etc/hostname
-#cat > /etc/hosts <<EOF
-##<ip-address>	<hostname.domain.org>	<hostname>
-#127.0.0.1	    localhost   	        $hostname
-#::1   		    localhost              	$hostname
-#EOF
 
 # Hostname
 #read -r -p "Please enter hostname: " HOSTNAME < /dev/tty
