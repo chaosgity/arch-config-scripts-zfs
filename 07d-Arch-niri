@@ -1,0 +1,1 @@
+sudo /usr/local/sbin/clone-be.sh arch0@fresh-install arch-niri
