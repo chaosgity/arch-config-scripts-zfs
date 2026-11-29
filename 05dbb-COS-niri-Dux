@@ -1,0 +1,87 @@
+cat <<'EOF' > /mnt/data/Projects/setup-cachy-niri.sh
+#!/usr/bin/env bash
+set -euo pipefail
+
+if [[ $EUID -eq 0 ]]; then
+    echo "Error: Run this script as your regular user (chaos), not with sudo." >&2
+    exit 1
+fi
+
+CURRENT_ROOT=$(findmnt -n -o SOURCE / || echo "unknown")
+
+echo "=========================================================="
+echo "Setting up CachyOS: Niri + Dux Modular Shell (DMS)"
+echo "Active Boot Environment: ${CURRENT_ROOT}"
+echo "=========================================================="
+
+# 1. Niri, Dux Shell, Audio, Portale, greetd & Impala installieren
+echo "==> Installing Niri, Dux Shell, and desktop packages..."
+sudo pacman -S --needed --noconfirm \
+    niri dux-shell accountsservice \
+    xdg-desktop-portal-gnome xdg-desktop-portal-gtk \
+    pipewire wireplumber pipewire-pulse \
+    polkit-gnome grim slurp wl-clipboard \
+    ghostty greetd greetd-tuigreet \
+    impala ttf-jetbrains-mono-nerd
+
+# 2. greetd Display-Manager für Niri konfigurieren
+echo "==> Configuring greetd for Niri..."
+sudo tee /etc/greetd/config.toml > /dev/null <<'GREETD'
+[terminal]
+vt = 1
+
+[default_session]
+command = "tuigreet --time --remember --cmd niri-session"
+user = "greeter"
+GREETD
+
+sudo systemctl enable greetd
+
+# 3. Niri-Konfiguration schreiben (~/.config/niri/config.kdl)
+echo "==> Writing Niri configuration (~/.config/niri/config.kdl)..."
+mkdir -p "$HOME/.config/niri"
+[[ -f "$HOME/.config/niri/config.kdl" ]] || niri --print-default-config > "$HOME/.config/niri/config.kdl"
+sed -i '/spawn-at-startup "waybar"/d' "$HOME/.config/niri/config.kdl"
+
+if ! grep -q 'spawn-at-startup "dms"' "$HOME/.config/niri/config.kdl"; then
+    cat <<'NIRI' >> "$HOME/.config/niri/config.kdl"
+
+// Autostart Dux Modular Shell (DMS)
+spawn-at-startup "dms"
+
+// Swiss German keyboard layout
+input {
+    keyboard {
+        xkb {
+            layout "ch"
+        }
+    }
+}
+
+// Impala Wi-Fi TUI popup (Mod + W)
+binds {
+    Mod+W { spawn "ghostty" "--class=com.mitchellh.ghostty.wifi" "-e" "impala"; }
+}
+
+window-rule {
+    match app-id="^com\\.mitchellh\\.ghostty\\.wifi$"
+    open-floating true
+    default-column-width { fixed 900; }
+    default-window-height { fixed 600; }
+}
+NIRI
+fi
+
+# 4. Rekursiven @configured ZFSBootMenu-Snapshot erstellen
+if [[ "$CURRENT_ROOT" == zroot/ROOT/* ]]; then
+    echo "==> Taking recursive @configured snapshot on ${CURRENT_ROOT}..."
+    sudo zfs destroy -r "${CURRENT_ROOT}@configured" 2>/dev/null || true
+    sudo zfs snapshot -r "${CURRENT_ROOT}@configured"
+fi
+
+echo "=========================================================="
+echo "Done! Reboot into ${CURRENT_ROOT} to launch Niri + DMS."
+echo "=========================================================="
+EOF
+
+chmod +x /mnt/data/Projects/setup-cachy-niri.sh
