@@ -285,8 +285,8 @@ pacstrap -K "${TARGET_MNT}" \
 cp /etc/pacman.conf /mnt/etc/pacman.conf
 
 # ─── Generate /etc/fstab (EFI only) ─────────────────────────
-echo "==> Generating /etc/fstab for EFI partition..."
-genfstab -U /mnt | grep -iE "efi|vfat" >> /mnt/etc/fstab
+#echo "==> Generating /etc/fstab for EFI partition..."
+#genfstab -U /mnt | grep -iE "efi|vfat" >> /mnt/etc/fstab
 
 # Generate fstab excluding ZFS entries
 #print "Generate fstab excluding ZFS entries"
