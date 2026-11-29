@@ -239,14 +239,14 @@ while true; do
     echo ""
 done
 
-echo "==> Creating and mounting '{TARGET_DATASET}/home/${TARGET_USER}'..."
+print "==> Creating and mounting '{TARGET_DATASET}/home/${TARGET_USER}'..."
 zfs create -o canmount=noauto "${TARGET_DATASET}/home"
 zfs create -o canmount=noauto "${TARGET_DATASET}/home/${TARGET_USER}"
 zfs mount "${TARGET_DATASET}/home"
 zfs mount "${TARGET_DATASET}/home/${TARGET_USER}"
 
 # ─── Copy Encryption Key & HostID from source root dataset ───────────────
-echo "==> Mounting '${SRC_DATASET}' read-only to copy keyfile and hostid..."
+print "==> Mounting '${SRC_DATASET}' read-only to copy keyfile and hostid..."
 mkdir -p /tmp/source_root_dataset /mnt/etc/zfs
 mount -t zfs -o ro,zfsutil "${SRC_DATASET}" /tmp/source_root_dataset
 
@@ -256,7 +256,7 @@ cp /tmp/source_root_dataset/etc/hostid /mnt/etc/hostid
 
 umount /tmp/source_root_dataset
 rmdir /tmp/source_root_dataset
-echo "==> Keyfile and hostid copied successfully."
+print "==> Keyfile and hostid copied successfully."
 
 # Set ZFSBootMenu properties specific to CachyOS
 print "Set ZFSBootMenu properties specific to CachyOS"
