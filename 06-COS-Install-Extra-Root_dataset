@@ -350,7 +350,7 @@ echo "$TARGET_USER" > /mnt/var/tmp/TARGET_USER
 
 # ─── Configure & install inside chroot ──────────────────────
 # ═══════════════════════════════════════════════════════════════
-#  Ubuntu Server 26.04 — Chroot Setup (interactive)
+#  CachyOS — Chroot Setup (interactive)
 # ═══════════════════════════════════════════════════════════════
 
 arch-chroot /mnt /bin/bash <<'CHROOT'
@@ -372,7 +372,7 @@ unset LC_PAPER LC_NAME LC_ADDRESS LC_TELEPHONE LC_MEASUREMENT LC_IDENTIFICATION
 
 exec 3</dev/tty
 
-# ─── 1. Timezone ───────────────────────────────────────────────
+# ─── Timezone ───────────────────────────────────────────────
 echo ""
 echo "═══════════════════════════════════════════════════════════"
 echo "  Timezone configuration"
@@ -388,8 +388,7 @@ if [[ ! "$answer" =~ ^[Nn]$ ]]; then
     ln -sf "$ZONEINFO/Europe/Zurich" /etc/localtime
     echo "Timezone: Europe/Zurich"
 else
-	mapfile -t AREAS < <(ls -1p "$ZONEINFO" | grep '/$' | sed 's|/$||' | grep -vE '^(posix|right|leapseconds|localtime|UTC|GMT)$' | sort)
-	#mapfile -t AREAS < <(find "$ZONEINFO" -maxdepth 1 -mindepth 1 -type d -printf '%f\n' | grep -vE '^(posix|right)$' | sort)
+    mapfile -t AREAS < <(find "$ZONEINFO" -maxdepth 1 -mindepth 1 -type d -printf '%f\n' | grep -vE '^(posix|right)$' | sort)
 
     echo ""
     echo "Available areas:"
@@ -399,10 +398,16 @@ else
     done
     echo ""
 
-    read -rp "Select area (number): " area_num <&3
-    AREA="${AREAS[$((area_num - 1))]}"
+    while true; do
+        read -rp "Select area (number): " area_num <&3
+        if [[ "$area_num" =~ ^[0-9]+$ ]] && (( area_num >= 1 && area_num <= ${#AREAS[@]} )); then
+            AREA="${AREAS[$((area_num - 1))]}"
+            break
+        fi
+        echo "  ⚠ Invalid selection, try again."
+    done
 
-    mapfile -t ZONES < <(ls -1 "$ZONEINFO/$AREA" | sort)
+    mapfile -t ZONES < <(find "$ZONEINFO/$AREA" -maxdepth 1 -mindepth 1 -printf '%f\n' | sort)
 
     echo ""
     echo "Zones in $AREA:"
@@ -412,18 +417,21 @@ else
     done
     echo ""
 
-    read -rp "Select zone (number): " zone_num <&3
-    ZONE="${ZONES[$((zone_num - 1))]}"
+    while true; do
+        read -rp "Select zone (number): " zone_num <&3
+        if [[ "$zone_num" =~ ^[0-9]+$ ]] && (( zone_num >= 1 && zone_num <= ${#ZONES[@]} )); then
+            ZONE="${ZONES[$((zone_num - 1))]}"
+            break
+        fi
+        echo "  ⚠ Invalid selection, try again."
+    done
 
     ln -sf "$ZONEINFO/$AREA/$ZONE" /etc/localtime
     echo "Timezone: $AREA/$ZONE"
 fi
 
-# Timezone in chroot (no systemd D-Bus available)
-#timedatectl set-timezone Europe/Zurich
-
-## Verify the change
-#timedatectl | grep "Time zone"
+# Sync hardware clock to UTC (standard Arch/CachyOS step)
+hwclock --systohc
 
 # ─── 2. Locale-gen: select locales to enable ───────────────────
 
