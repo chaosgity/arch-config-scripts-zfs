@@ -1,0 +1,99 @@
+cat <<'EOF' > /mnt/data/Projects/setup-hypr.sh
+#!/usr/bin/env bash
+set -euo pipefail
+
+if [[ $EUID -eq 0 ]]; then
+    echo "Error: Run this script as your regular user (chaos), not with sudo." >&2
+    exit 1
+fi
+
+CURRENT_ROOT=$(findmnt -n -o SOURCE / || echo "unknown")
+IS_CACHYOS=0
+if grep -qi "cachyos" /etc/os-release 2>/dev/null; then
+    IS_CACHYOS=1
+fi
+
+echo "=========================================================="
+echo "Setting up Hyprland + Noctalia ($( [[ $IS_CACHYOS -eq 1 ]] && echo 'CachyOS' || echo 'Arch Linux' ))"
+echo "Active Boot Environment: ${CURRENT_ROOT}"
+echo "=========================================================="
+
+# 1. Offizielle Basis-Pakete installieren (Hyprland, Audio, Portale, greetd, Impala)
+echo "==> Installing Hyprland, Wayland, audio, greetd, and Impala packages..."
+sudo pacman -S --needed --noconfirm \
+    hyprland \
+    xdg-desktop-portal-hyprland xdg-desktop-portal-gtk \
+    pipewire wireplumber pipewire-pulse \
+    polkit-gnome grim slurp wl-clipboard \
+    ghostty greetd greetd-tuigreet \
+    impala ttf-jetbrains-mono-nerd
+
+# 2. Noctalia installieren (CachyOS native Repo vs. Arch AUR)
+if [[ $IS_CACHYOS -eq 1 ]] && pacman -Si noctalia &>/dev/null; then
+    echo "==> Installing native CachyOS package: noctalia..."
+    sudo pacman -S --needed --noconfirm noctalia
+    NOCTALIA_CMD="noctalia"
+else
+    if ! command -v paru &>/dev/null; then
+        echo "==> Installing paru-bin from AUR..."
+        sudo pacman -S --needed --noconfirm base-devel git
+        BUILD_DIR=$(mktemp -d /tmp/paru-build.XXXXXX)
+        git clone https://archlinux.org "$BUILD_DIR/paru-bin"
+        (cd "$BUILD_DIR/paru-bin" && makepkg -si --noconfirm)
+        rm -rf "$BUILD_DIR"
+    fi
+    echo "==> Installing AUR package: noctalia-shell..."
+    paru -S --needed --noconfirm noctalia-shell
+    NOCTALIA_CMD="noctalia-shell"
+fi
+
+# 3. greetd Display-Manager für Hyprland konfigurieren
+echo "==> Configuring greetd for Hyprland..."
+sudo tee /etc/greetd/config.toml > /dev/null <<'GREETD'
+[terminal]
+vt = 1
+
+[default_session]
+command = "tuigreet --time --remember --cmd start-hyprland"
+user = "greeter"
+GREETD
+
+sudo systemctl enable greetd
+
+# 4. Hyprland-Konfiguration schreiben (~/.config/hypr/hyprland.conf)
+echo "==> Writing Hyprland configuration (~/.config/hypr/hyprland.conf)..."
+mkdir -p "$HOME/.config/hypr"
+touch "$HOME/.config/hypr/hyprland.conf"
+
+if ! grep -qE "exec-once = (noctalia|noctalia-shell)" "$HOME/.config/hypr/hyprland.conf"; then
+    cat <<HYPR >> "$HOME/.config/hypr/hyprland.conf"
+
+# Autostart Noctalia Shell
+exec-once = ${NOCTALIA_CMD}
+
+# Swiss German keyboard layout
+input {
+    kb_layout = ch
+}
+
+# Impala Wi-Fi TUI popup (Super + W)
+bind = SUPER, W, exec, ghostty --class=com.mitchellh.ghostty.wifi -e impala
+windowrulev2 = float, class:^(com\.mitchellh\.ghostty\.wifi)$
+windowrulev2 = size 900 600, class:^(com\.mitchellh\.ghostty\.wifi)$
+windowrulev2 = center, class:^(com\.mitchellh\.ghostty\.wifi)$
+HYPR
+fi
+
+# 5. Rekursiven @configured ZFSBootMenu-Snapshot erstellen
+if [[ "$CURRENT_ROOT" == zroot/ROOT/* ]]; then
+    echo "==> Taking recursive @configured snapshot on ${CURRENT_ROOT}..."
+    sudo zfs destroy -r "${CURRENT_ROOT}@configured" 2>/dev/null || true
+    sudo zfs snapshot -r "${CURRENT_ROOT}@configured"
+fi
+
+echo "=========================================================="
+echo "Done! Reboot into ${CURRENT_ROOT} to launch Hyprland + Noctalia."
+echo "=========================================================="
+EOF
+
+chmod +x /mnt/data/Projects/setup-hypr.sh
