@@ -206,11 +206,6 @@ fi
 
 zfs mount "${VAULT_DATASET}" || true
 
-# Set ZFSBootMenu properties specific to CachyOS
-zfs set org.zfsbootmenu:keysource="${TARGET_DATASET}" "${TARGET_DATASET}"
-zfs set org.zfsbootmenu:rootprefix="root=ZFS=" "${TARGET_DATASET}"
-#zfs set org.zfsbootmenu:commandline="rw quiet nowatchdog zswap.enabled=0 maxcpus=1" "${TARGET_DATASET}"
-
 #echo "==> Mounting EFI partition (${EFI_PART}) at /mnt/boot/efi..."
 #mkdir -p /mnt/boot/efi
 #mount "${EFI_PART}" /mnt/boot/efi
@@ -263,9 +258,11 @@ umount /tmp/source_root_dataset
 rmdir /tmp/source_root_dataset
 echo "==> Keyfile and hostid copied successfully."
 
-# Setup key caching in ZFSBootMenu
-print "Setup key caching in ZFSBootMenu"
+# Set ZFSBootMenu properties specific to CachyOS
+print "Set ZFSBootMenu properties specific to CachyOS"
 zfs set org.zfsbootmenu:keysource="${TARGET_DATASET}" "${TARGET_DATASET}"
+zfs set org.zfsbootmenu:rootprefix="root=ZFS=" "${TARGET_DATASET}"
+#zfs set org.zfsbootmenu:commandline="rw quiet nowatchdog zswap.enabled=0 maxcpus=1" "${TARGET_DATASET}"
 
 # Update device symlinks
 print "Update device symlinks"
