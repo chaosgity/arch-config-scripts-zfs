@@ -494,9 +494,7 @@ else
     done
 fi
 
-
-# ─── 3. Locale: set /etc/default/locale ────────────────────────
-
+# ─── Locale: interactive setup for /etc/locale.conf ──────────
 echo ""
 echo "═══════════════════════════════════════════════════════════"
 echo "  Locale configuration"
@@ -506,6 +504,8 @@ echo ""
 echo "Configure your locale settings: "
 echo "Default: Language (US English); locale settings (Swiss German)"
 echo ""
+
+exec 3</dev/tty
 
 while true; do
     echo "Confirm by pressing Enter or typing your choice:"
@@ -571,15 +571,20 @@ done
 
 exec 3<&-
 
-## Debian-native update-locale script
-# Consult the update-locale() manual page.
-# Command: man 8 update-locale
-#update-locale
+# Uncomment all unique selected locales in /etc/locale.gen and compile them
+for loc in $(printf "%s\n" \
+    "$LANG" "$LC_MESSAGES" "$LC_TIME" "$LC_NUMERIC" "$LC_MONETARY" \
+    "$LC_COLLATE" "$LC_PAPER" "$LC_NAME" "$LC_ADDRESS" "$LC_TELEPHONE" \
+    "$LC_MEASUREMENT" "$LC_IDENTIFICATION" | sort -u); do
+    sed -i "s/^# *\(${loc} \)/\1/" /etc/locale.gen
+done
+locale-gen
 
-cat <<EOF > /etc/default/locale
+# Write CachyOS / Arch system locale configuration
+cat <<EOF > /etc/locale.conf
 # LOCALE CONFIGURATION FILE
-# Consult the locale(7) manual page.
-# Command: man 7 locale
+# Consult the locale.conf(5) manual page.
+# Command: man 5 locale.conf
 LANG="$LANG"
 LC_MESSAGES="$LC_MESSAGES"
 LC_TIME="$LC_TIME"
@@ -593,8 +598,9 @@ LC_TELEPHONE="$LC_TELEPHONE"
 LC_MEASUREMENT="$LC_MEASUREMENT"
 LC_IDENTIFICATION="$LC_IDENTIFICATION"
 EOF
-chmod 644 /etc/default/locale
-echo "Done."   
+chmod 644 /etc/locale.conf
+echo "Done."
+
 
 # ─── Keyboard ───────────────────────────────────────────────────
 
