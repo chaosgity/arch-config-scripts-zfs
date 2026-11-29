@@ -1,0 +1,1 @@
+sudo zfs snapshot -r zroot/ROOT/arch-niri@configured
