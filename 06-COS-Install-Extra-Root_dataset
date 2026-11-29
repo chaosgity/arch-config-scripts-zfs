@@ -274,14 +274,15 @@ print "Remove old kernel links"
 rm -f /boot/vmlinuz.old /boot/initrd.img.old
 
 # ─── Bootstrap ───────────────────────────────────────────────
-print "minbase & essential boot packages in one pass"
-debootstrap \
-    --arch=amd64 \
-    --variant=minbase \
-    --include=apt,curl,vim,openssh-server,sudo,systemd,systemd-sysv,locales,keyboard-configuration,console-setup \
-    resolute \
-    /mnt \
-    https://ftp.uni-stuttgart.de/ubuntu
+print "==> Running pacstrap..."
+pacstrap -K "${TARGET_MNT}" \
+  base base-devel \
+  linux-cachyos linux-cachyos-zfs linux-firmware \
+  zfs-utils iwd sudo nano vim terminus-font git \
+  cachyos-keyring cachyos-mirrorlist cachyos-v3-mirrorlist cachyos-v4-mirrorlist
+
+# Preserve CachyOS optimized pacman.conf from Live ISO
+cp /etc/pacman.conf /mnt/etc/pacman.conf
 
 # ─── Generate /etc/fstab (EFI only) ─────────────────────────
 echo "==> Generating /etc/fstab for EFI partition..."
