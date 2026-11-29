@@ -1,0 +1,124 @@
+Auf reinem Arch Linux klonst du zuerst deine saubere Basis zroot/ROOT/arch0@fresh-install mit deinem clone-be.sh-Skript in zwei eigenständige Boot-Environments (arch-hypr und arch-niri), richtest paru als AUR-Helper ein und installierst dann jeweils deinen Compositor samt Shell.
+
+1. Boot-Environments aus arch0 klonen
+
+Starte in zroot/ROOT/arch0 und lege die beiden Desktop-Umgebungen an:
+bash
+sudo /usr/local/sbin/clone-be.sh arch0@fresh-install arch-hypr
+sudo /usr/local/sbin/clone-be.sh arch0@fresh-install arch-niri
+Verwende Code mit Vorsicht.
+
+2. Boot-Environment 1: arch-hypr (Hyprland + Noctalia)
+
+Starte über ZFSBootMenu in zroot/ROOT/arch-hypr und melde dich als chaos an.
+• Offizielle Arch-Pakete installieren. Installiere Hyprland, Audio, XDG-Portale, greetd sowie impala für dein WLAN:bash
+sudo pacman -S --needed \
+  hyprland xdg-desktop-portal-hyprland xdg-desktop-portal-gtk \
+  pipewire wireplumber pipewire-pulse \
+  polkit-gnome grim slurp wl-clipboard \
+  ghostty greetd greetd-tuigreet impala ttf-jetbrains-mono-nerd
+Verwende Code mit Vorsicht.
+• paru kompilieren und noctalia-shell aus dem AUR installieren. Da base-devel und git bereits durch dein Install-Skript vorhanden sind, lässt sich paru-bin direkt bauen:bash
+git clone https://archlinux.org /tmp/paru-bin
+(cd /tmp/paru-bin && makepkg -si --noconfirm)
+rm -rf /tmp/paru-bin
+
+paru -S --needed noctalia-shell
+Verwende Code mit Vorsicht.
+• greetd (tuigreet) einrichten. Konfiguriere /etc/greetd/config.toml für Hyprland:bash
+sudo tee /etc/greetd/config.toml > /dev/null <<'EOF'
+[terminal]
+vt = 1
+
+[default_session]
+command = "tuigreet --time --remember --cmd start-hyprland"
+user = "greeter"
+EOF
+sudo systemctl enable greetd
+Verwende Code mit Vorsicht.
+• Noctalia, Schweizerdeutsches Layout (ch) und Impala-Popup in Hyprland eintragen:bash
+mkdir -p ~/.config/hypr
+cat <<'EOF' >> ~/.config/hypr/hyprland.conf
+
+# Noctalia Shell automatisch starten
+exec-once = noctalia-shell
+
+# Schweizerdeutsches Tastaturlayout
+input {
+    kb_layout = ch
+}
+
+# Impala WLAN-TUI als zentriertes Floating-Fenster (Super + W)
+bind = SUPER, W, exec, ghostty --class=com.mitchellh.ghostty.wifi -e impala
+windowrulev2 = float, class:^(com\.mitchellh\.ghostty\.wifi)$
+windowrulev2 = size 900 600, class:^(com\.mitchellh\.ghostty\.wifi)$
+windowrulev2 = center, class:^(com\.mitchellh\.ghostty\.wifi)$
+EOF
+Verwende Code mit Vorsicht.
+• Sauberen Restore-Punkt erstellen:bash
+sudo zfs snapshot -r zroot/ROOT/arch-hypr@configured
+Verwende Code mit Vorsicht.
+
+3. Boot-Environment 2: arch-niri (Niri + Dux Modular Shell)
+
+Starte als Nächstes über ZFSBootMenu in zroot/ROOT/arch-niri und melde dich als chaos an.
+• Offizielle Arch-Pakete installieren. Niri, accountsservice, greetd und impala liegen direkt in den offiziellen Arch-Repositories:bash
+sudo pacman -S --needed \
+  niri accountsservice \
+  xdg-desktop-portal-gnome xdg-desktop-portal-gtk \
+  pipewire wireplumber pipewire-pulse \
+  polkit-gnome grim slurp wl-clipboard \
+  ghostty greetd greetd-tuigreet impala ttf-jetbrains-mono-nerd
+Verwende Code mit Vorsicht.
+• paru einrichten und dms-shell-bin (inkl. Quickshell) aus dem AUR installieren:bash
+git clone https://archlinux.org /tmp/paru-bin
+(cd /tmp/paru-bin && makepkg -si --noconfirm)
+rm -rf /tmp/paru-bin
+
+paru -S --needed dms-shell-bin
+Verwende Code mit Vorsicht.
+(Optional: Falls du statt tuigreet den grafischen Dux-Loginscreen möchtest, installiere zusätzlich paru -S --needed greetd-dms-greeter-git und aktiviere ihn per sudo dms greeter enable.)
+• greetd (tuigreet) für Niri einrichten:bash
+sudo tee /etc/greetd/config.toml > /dev/null <<'EOF'
+[terminal]
+vt = 1
+
+[default_session]
+command = "tuigreet --time --remember --cmd niri-session"
+user = "greeter"
+EOF
+sudo systemctl enable greetd
+Verwende Code mit Vorsicht.
+• DMS, Schweizerdeutsches Layout (ch) und Impala-Popup in Niri eintragen:bash
+mkdir -p ~/.config/niri
+[[ -f ~/.config/niri/config.kdl ]] || niri --print-default-config > ~/.config/niri/config.kdl
+
+cat <<'EOF' >> ~/.config/niri/config.kdl
+
+// Dux Modular Shell (DMS) automatisch starten
+spawn-at-startup "dms"
+
+// Schweizerdeutsches Tastaturlayout
+input {
+    keyboard {
+        xkb {
+            layout "ch"
+        }
+    }
+}
+
+// Impala WLAN-TUI als Floating-Fenster (Mod + W)
+binds {
+    Mod+W { spawn "ghostty" "--class=com.mitchellh.ghostty.wifi" "-e" "impala"; }
+}
+
+window-rule {
+    match app-id="^com\\.mitchellh\\.ghostty\\.wifi$"
+    open-floating true
+    default-column-width { fixed 900; }
+    default-window-height { fixed 600; }
+}
+EOF
+Verwende Code mit Vorsicht.
+• Sauberen Restore-Punkt erstellen:bash
+sudo zfs snapshot -r zroot/ROOT/arch-niri@configured
