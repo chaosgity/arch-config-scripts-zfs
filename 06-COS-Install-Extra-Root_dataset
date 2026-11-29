@@ -266,7 +266,7 @@ udevadm trigger
 # The "old" kernel links mess up zfsbootmenu generation, so remove them
 # Don't need them for an initial install anyway
 print "Remove old kernel links"
-rm /boot/vmlinuz.old /boot/initrd.img.old
+rm -f /boot/vmlinuz.old /boot/initrd.img.old
 
 # ─── Bootstrap ───────────────────────────────────────────────
 print "minbase & essential boot packages in one pass"
