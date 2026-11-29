@@ -152,7 +152,6 @@ while true; do
     echo ""
 done
 
-#echo "$ROOT_DATASET" > /tmp/root_dataset
 TARGET_DATASET="${POOL_NAME}/ROOT/${ROOT_DATASET}"
 
 # ─── Create & Mount Extra Root Dataset ────────────────────
@@ -205,6 +204,13 @@ if ! zfs list "${TARGET_VAULT_DATASET}" &>/dev/null; then
   zfs create -o mountpoint=/mnt/data -o canmount=on "${TARGET_VAULT_DATASET}"
 fi
 
+zfs mount "${VAULT_DATASET}" || true
+
+# Set ZFSBootMenu properties specific to CachyOS
+zfs set org.zfsbootmenu:keysource="${TARGET_DATASET}" "${TARGET_DATASET}"
+zfs set org.zfsbootmenu:rootprefix="root=ZFS=" "${TARGET_DATASET}"
+#zfs set org.zfsbootmenu:commandline="rw quiet nowatchdog zswap.enabled=0 maxcpus=1" "${TARGET_DATASET}"
+
 #echo "==> Mounting EFI partition (${EFI_PART}) at /mnt/boot/efi..."
 #mkdir -p /mnt/boot/efi
 #mount "${EFI_PART}" /mnt/boot/efi
@@ -216,11 +222,10 @@ echo ""
 echo "════════════════════════════════════════════════════════════════"
 echo "  USER DATASET CONFIGURATION "
 echo "  Typing name of the user dataset respectively username:"
-echo "  (Default: chaos [zroot/ROOT/ubu1/home/chaos])"
+echo "  (Default: chaos [zroot/ROOT/cos0/home/chaos])"
 echo "════════════════════════════════════════════════════════════════"
 echo ""
 
-zfs create -o mountpoint=/home -o canmount=noauto "${TARGET_DATASET}/home"
 while true; do
     echo "Confirm by pressing Enter or typing your choice:"
 
@@ -239,8 +244,11 @@ while true; do
     echo ""
 done
 
-    zfs create -o mountpoint="home/${TARGET_USER}" -o canmount=noauto "${TARGET_DATASET}/home/${TARGET_USER}"
-    echo "$TARGET_USER" > /tmp/user_name
+echo "==> Creating and mounting '{TARGET_DATASET}/home/${TARGET_USER}'..."
+zfs create -o canmount=noauto "${TARGET_DATASET}/home"
+zfs create -o canmount=noauto "${TARGET_DATASET}/home/${TARGET_USER}"
+zfs mount "${TARGET_DATASET}/home"
+zfs mount "${TARGET_DATASET}/home/${TARGET_USER}"
 
 # ─── Copy Encryption Key & HostID from source root dataset ───────────────
 echo "==> Mounting '${SRC_DATASET}' read-only to copy keyfile and hostid..."
