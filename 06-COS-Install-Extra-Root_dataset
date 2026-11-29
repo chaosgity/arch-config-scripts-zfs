@@ -130,14 +130,14 @@ echo ""
 echo "═══════════════════════════════════════════════════════════════════════════════════"
 echo "  ROOT DATASET (extra) / BOOT ENVIRONMENT (extra) / ROOT FILESYSTEM DATASET (extra)"
 echo "  Root dataset configuration; typing name of the extra slash dataset:"
-echo "  (Default: cos1 [zroot/ROOT/cos1])"
+echo "  (Default: cos0 [zroot/ROOT/cos0])"
 echo "═══════════════════════════════════════════════════════════════════════════════════"
 echo ""
 
 while true; do
     echo "Confirm by pressing Enter or typing your choice:"
-    read -r -p "root_dataset [cos1]: " ROOT_DATASET
-    ROOT_DATASET=${ROOT_DATASET:-cos1}
+    read -r -p "root_dataset [cos0]: " ROOT_DATASET
+    ROOT_DATASET=${ROOT_DATASET:-cos0}
 
     echo ""
     echo "Name of the extra slash dataset is: $ROOT_DATASET"
@@ -152,7 +152,7 @@ while true; do
     echo ""
 done
 
-echo "$ROOT_DATASET" > /tmp/root_dataset
+#echo "$ROOT_DATASET" > /tmp/root_dataset
 TARGET_DATASET="${POOL_NAME}/ROOT/${ROOT_DATASET}"
 
 # ─── Create & Mount Extra Root Dataset ────────────────────
@@ -164,6 +164,46 @@ fi
 echo "==> Creating and mounting '${TARGET_DATASET}'..."
 zfs create -o mountpoint=/ -o canmount=noauto "${TARGET_DATASET}"
 zfs mount "${TARGET_DATASET}"
+
+# ─── Set extra root dataset ────────────────────────────────────────────────────────────
+print "Set extra root dataset"
+echo ""
+echo "═══════════════════════════════════════════════════════════════════════════════════"
+echo "  VAULT DATASET "
+echo "  Ensure persistent shared vault dataset exists (auto-mounted on all OSes):"
+echo "  (Default: vault [zroot/DATA/vault])"
+echo "═══════════════════════════════════════════════════════════════════════════════════"
+echo ""
+
+while true; do
+    echo "Confirm by pressing Enter or typing your choice:"
+    read -r -p "vault_dataset [vault]: " VAULT_DATASET
+    VAUlT_DATASET=${VAULT_DATASET:-vault}
+
+    echo ""
+    echo "Name of the extra slash dataset is: $VAULT_DATASET"
+    echo ""
+
+    read -r -p "Apply? [y/N]: " confirm
+    if [[ "$confirm" =~ ^[Yy]$ ]]; then
+        break
+    fi
+
+    echo "Re-entering..."
+    echo ""
+done
+
+#echo "$ROOT_DATASET" > /tmp/root_dataset
+TARGET_VAULT_DATASET="${POOL_NAME}/DATA/${VAULT_DATASET}"
+
+# Ensure persistent shared vault dataset exists (auto-mounted on all OSes)
+if ! zfs list "${POOL_NAME}/DATA" &>/dev/null; then
+  zfs create -o mountpoint=none -o canmount=off "${POOL_NAME}/DATA"
+fi
+if ! zfs list "${TARGET_VAULT_DATASET}" &>/dev/null; then
+  echo "==> Creating persistent vault dataset ${TARGET_VAULT_DATASET}..."
+  zfs create -o mountpoint=/mnt/data -o canmount=on "${TARGET_VAULT_DATASET}"
+fi
 
 #echo "==> Mounting EFI partition (${EFI_PART}) at /mnt/boot/efi..."
 #mkdir -p /mnt/boot/efi
