@@ -1,0 +1,78 @@
+cat <<'EOF' > /mnt/data/Projects/ZFS_ZBM_CHEATSHEET.md
+# ZFS & ZFSBootMenu Alltags-Cheatsheet (`zroot`)
+
+## 1. Status & Gesundheit prüfen
+* **Gesamtübersicht (Pool, Boot-Environments, Vault, Hooks):**
+  `zbm-status.sh`
+* **Detaillierter Pool-Status & Scrub-Fortschritt:**
+  `zpool status zroot`
+* **Alle Datasets & Snapshots auflisten:**
+  `zfs list -r zroot`
+  `zfs list -t snapshot -r zroot`
+* **ZFS ARC-Cache-Auslastung prüfen:**
+  `awk '/^c_max|^size/ {printf "%-10s %.2f GB\n", $1, $3/1024/1024/1024}' /proc/spl/kstat/zfs/arcstats`
+
+---
+
+## 2. ZFSBootMenu Tastenkürzel (beim Starten)
+* `Enter` — Ausgewähltes Boot-Environment normal starten.
+* `Ctrl + S` — Snapshots dieses Boot-Environments anzeigen (für Rollback oder Clone).
+* `Ctrl + K` — Verfügbare Kernel / NixOS-Specialisations auswählen.
+* `Ctrl + E` — Kernel-Boot-Parameter temporär editieren.
+* `Ctrl + D` — Ausgewähltes Boot-Environment als Standard (`bootfs`) setzen.
+* `Ctrl + R` — Notfall-Recovery-Shell innerhalb von ZFSBootMenu öffnen.
+
+---
+
+## 3. Boot-Environments (BE) verwalten
+* **Neues BE aus einem Snapshot klonen (inkl. `/home` & `zfs-list.cache`):**
+  `sudo /usr/local/sbin/clone-be.sh <quell-be>@<snapshot> <neues-be>`
+  *(Beispiel: `sudo /usr/local/sbin/clone-be.sh cachy0@fresh-install cachy-test`)*
+* **Manuellen rekursiven Snapshot erstellen (vor grossen Änderungen):**
+  `sudo zfs snapshot -r zroot/ROOT/<be-name>@vor-experiment`
+* **Überlebendes BE promovieren (damit die alte Basis gelöscht werden kann):**
+  `sudo /usr/local/sbin/promote-be.sh <ueberlebendes-be>`
+* **Altes, unreferenziertes BE sauber löschen:**
+  `sudo zfs destroy -r zroot/ROOT/<altes-be>`
+
+---
+
+## 4. Rollbacks durchführen
+* **Variante A (Empfohlen): Direkt beim Booten in ZFSBootMenu**
+  1. BE auswählen -> `Ctrl + S` drücken.
+  2. Gewünschten `@pacman-*`, `@apt-*` oder `@configured` Snapshot wählen.
+  3. ZFSBootMenu erstellt automatisch einen neuen Klon oder setzt das BE sauber zurück.
+* **Variante B: Einzelne Dateien aus dem Shared Vault (`/mnt/data`) wiederherstellen**
+  1. Snapshot-Verzeichnis durchsuchen: `ls /mnt/data/.zfs/snapshot/`
+  2. Datei zurückkopieren: `cp -a /mnt/data/.zfs/snapshot/vault-daily-YYYY-MM-DD/<pfad> /mnt/data/<pfad>`
+
+---
+
+## 5. Verschlüsselte Off-Disk-Backups (`zbm-backup.sh`)
+* **Auf externe USB-Festplatte (`zbackup`):**
+  ```bash
+  sudo zpool import -N zbackup
+  sudo /usr/local/sbin/zbm-backup.sh local zbackup
+  sudo zpool export zbackup
+  ```
+* **Auf Remote-Server über SSH:**
+  `sudo /usr/local/sbin/zbm-backup.sh ssh root@<server> tank/backups`
+* **Backup-Daten auf der USB-Platte schreibgeschützt einsehen:**
+  ```bash
+  sudo zpool import -N zbackup
+  sudo zfs load-key -L prompt zbackup/DATA/vault
+  sudo mkdir -p /tmp/restore
+  sudo mount -t zfs -o ro,zfsutil zbackup/DATA/vault /tmp/restore
+  ```
+
+---
+
+## 6. WLAN & Netzwerk (`iwd` + `systemd-networkd`)
+* **WLAN-Manager (TUI) öffnen:** `Super + W` (Hyprland) oder `Mod + W` (Niri) — oder `impala` im Terminal.
+* **WLAN per CLI verbinden:**
+  `iwctl station wlan0 scan && iwctl station wlan0 get-networks`
+  `iwctl station wlan0 connect "<SSID>"`
+* **Dual-Stack IPv4/IPv6 & DNS prüfen:**
+  `networkctl status`
+  `resolvectl status`
+EOF
