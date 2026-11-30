@@ -683,180 +683,173 @@ mkdir -p /etc/X11/xorg.conf.d
 
 echo "Done. Keyboard and console settings written for first boot."
 
+# Configure mkinitcpio.conf:
+# 1) Bundle zroot.key and hostid so initramfs unlocks zroot automatically without zpool.cache
+# 2) Add 'zfs' hook before 'filesystems' and remove 'fsck'
+sed -i 's|^FILES=(.*)|FILES=(/etc/zfs/zroot.key /etc/hostid)|' /etc/mkinitcpio.conf
+sed -i 's/ fsck//g' /etc/mkinitcpio.conf
+sed -i 's/\bfilesystems\b/zfs filesystems/' /etc/mkinitcpio.conf
 
-# ─── Install ZFS + dracut + kernel ─────────────────────────────
-# 26.04: dracut is the default initramfs generator (no initramfs-tools)
-# zfs-dracut (NOT zfs-initramfs) provides the ZFS dracut module
-#apt-mark hold initramfs-tools
+# Create mkinitcpio post-hook to restrict initramfs permissions to 0600 (root only)
+mkdir -p /etc/initcpio/post
+cat <<'POSTHOOK' > /etc/initcpio/post/99-secure-initramfs
+#!/usr/bin/env bash
+if [[ -n "${2:-}" && -f "$2" ]]; then
+    chmod 0600 "$2"
+fi
+POSTHOOK
+chmod +x /etc/initcpio/post/99-secure-initramfs
 
-# Install additional base packages
-apt-get update
-apt-get install -y --no-install-recommends \
-	linux-generic \
-	bash-completion \
-    cryptsetup \
-	dialog \
-	fonts-terminus \
-    fonts-terminus-otb \
-	gdisk \
-	iputils-ping \
-    iwd \
-    less \
-    lynx \
- 	man-db \
-	manpages \
-	systemd-resolved \
-    wget \
-    xfonts-terminus \
-	xz-utils \
-	zstd
+# Build initramfs (triggers 99-secure-initramfs automatically)
+mkinitcpio -P
 
-# ─── Network ─────────────────────────────────────
+# Ensure no stale zpool.cache exists and enable ZFS services
+rm -f /etc/zfs/zpool.cache
+systemctl enable \
+  zfs.target \
+  zfs-import-scan.service \
+  zfs-import.target \
+  zfs-mount.service \
+  zfs-zed.service
 
-## Configure network
-#cat > /etc/netplan/99-dhcp-en.yaml <<'EOF'
-#network:
-#  version: 2
-#  renderer: networkd
-#  ethernets:
-#    en-dhcp:
-#      match:
-#        name: en*
-#      dhcp4: true
-#      dhcp4-overrides:
-#        use-dns: false
-#      dhcp6: true
-#      dhcp6-overrides:
-#        use-dns: false
-#      nameservers:
-#        addresses:
-#          - 1.1.1.1
-#          - 1.0.0.1
-#EOF
+# Configure systemd-networkd (Dual-Stack IPv4 + IPv6)
+mkdir -p /etc/systemd/network
 
-#chmod 600 /etc/netplan/99-dhcp-en.yaml
-#netplan generate
-#netplan apply
-
-# Configure networking
-cat > /etc/systemd/network/10-enX.network <<'EOF'
+cat > /etc/systemd/network/10-enX.network <<'NETWORK'
 [Match]
 Name=en*
 
 [Network]
-DHCP=ipv4
-IPForward=yes
+DHCP=yes
+IPv6AcceptRA=yes
+IPv6PrivacyExtensions=yes
+IPv4Forwarding=yes
+IPv6Forwarding=yes
 
-[DHCP]
+[DHCPv4]
 UseDNS=no
 RouteMetric=10
-EOF
 
-cat > /etc/systemd/network/20-wlX.network <<'EOF'
+[DHCPv6]
+UseDNS=no
+RouteMetric=10
+
+[IPv6AcceptRA]
+UseDNS=no
+RouteMetric=10
+NETWORK
+
+cat > /etc/systemd/network/20-wlX.network <<'NETWORK'
 [Match]
 Name=wl*
 
 [Network]
-DHCP=ipv4
-IPForward=yes
+DHCP=yes
+IPv6AcceptRA=yes
+IPv6PrivacyExtensions=yes
+IPv4Forwarding=yes
+IPv6Forwarding=yes
 
-[DHCP]
+[DHCPv4]
 UseDNS=no
 RouteMetric=20
-EOF
+
+[DHCPv6]
+UseDNS=no
+RouteMetric=20
+
+[IPv6AcceptRA]
+UseDNS=no
+RouteMetric=20
+NETWORK
+
 systemctl enable systemd-networkd
 systemctl disable systemd-networkd-wait-online
 
-cat > /etc/iwd/main.conf <<'EOF'
+# Configure iwd (authentication only; let systemd-networkd handle IPv4/IPv6)
+mkdir -p /etc/iwd
+cat > /etc/iwd/main.conf <<'NETWORK'
 [General]
 UseDefaultInterface=true
-EnableNetworkConfiguration=true
-EOF
+EnableNetworkConfiguration=false
+NETWORK
 systemctl enable iwd
 
-# ─── Configure DNS via drop-in (recommended over sed) ──────────
+# Configure systemd-resolved with IPv4 + IPv6 DNS servers
 mkdir -p /etc/systemd/resolved.conf.d
-cat > /etc/systemd/resolved.conf.d/dns.conf <<'EOF'
+cat > /etc/systemd/resolved.conf.d/dns.conf <<'NETWORK'
 [Resolve]
-DNS=1.1.1.1
-FallbackDNS=8.8.8.8
-EOF
-
-# ─── Enable service ────────────────────────────────────────────
+DNS=1.1.1.1 2606:4700:4700::1111
+FallbackDNS=8.8.8.8 2001:4860:4860::8888
+NETWORK
 systemctl enable systemd-resolved
 
-# Install required packages
-apt-get install -y \
-    apparmor-utils \
-    apparmor-profiles \
-    apparmor-profiles-extra \
-    audispd-plugins \
-	auditd \
+# Populate zfs-list.cache for systemd zfs-mount-generator
+mkdir -p /etc/zfs/zfs-list.cache
+touch "/etc/zfs/zfs-list.cache/${POOL}"
+zed -F &
+ZED_PID=\$!
+sleep 2
+zfs set canmount=noauto "${POOL}/ROOT/${BE_NAME}/home"
+zfs set canmount=noauto "${POOL}/ROOT/${BE_NAME}/home/${USERNAME}"
+zfs set canmount=on "${VAULT_DATASET}"
+sleep 1
+kill "\${ZED_PID}" || true
 
-# Activate audit & apparmor
-systemctl enable apparmor
-#systemctl enable snapd.apparmor
-systemctl enable auditd
-systemctl enable audit-rules
+# Strip /mnt prefix from zfs-list.cache so boot mountpoints resolve to / and /mnt/data
+sed -i "s|${TARGET_MNT}||g" "/etc/zfs/zfs-list.cache/${POOL}"
 
-# ZFS Configuration
-# Install required packages
-apt-get install -y \
-dosfstools \
-dracut \
-zfs-dracut \
-zfsutils-linux \
-zfs-zed
+# Create primary user group (1000) and user without creating home (-M) since ZFS dataset is mounted
+groupadd -g "${USER_GID}" "${USERNAME}"
+useradd -M -u "${USER_UID}" -g "${USER_GID}" -G wheel -d "/home/${USERNAME}" -s /bin/bash "${USERNAME}"
+cp -rT /etc/skel "/home/${USERNAME}"
+chown -R "${USER_UID}:${USER_GID}" "/home/${USERNAME}"
 
-# ─── Enable ZFS services ───────────────────────────────────────
-systemctl enable zfs.target
-#systemctl enable zfs-import-cache
-systemctl enable zfs-import-scan
-systemctl enable zfs-mount
-systemctl enable zfs-import.target
-systemctl enable zfs-zed
+# Create reusable vault-linking script for future cloned Boot Environments
+cat <<'SCRIPT' > /usr/local/bin/link-vault.sh
+#!/usr/bin/env bash
+set -euo pipefail
 
-# ─── Dracut config for ZFS ─────────────────────────────────────
-# System initramfs (for normal boots / kernel upgrades)
-cat > /etc/dracut.conf.d/100-zfs.conf <<'EOF'
-nofsck="yes"
-add_dracutmodules+=" zfs "
-force_drivers+=" zfs "
-omit_dracutmodules+=" btrfs "
-add_dracutmodules+=" systemd "
-EOF
+VAULT="${VAULT_MNT}"
+USER_HOME="\$HOME"
 
-echo 'install_items+=" /etc/zfs/zroot.key "' > /etc/dracut.conf.d/zfskey.conf
-#echo 'install_optional_items+=" /etc/zfs/keys/zroot.key "' > /etc/dracut.conf.d/zfs-keys.conf
-#echo 'install_optional_items+=" /etc/zfs/keys/zroot.key "' | tee /etc/dracut.conf.d/zfs-keys.conf
+DIRS=(
+    "Documents"
+    "Downloads"
+    "Music"
+    "Pictures"
+    "Videos"
+    "Projects"
+    ".local/share/Steam"
+)
 
-# Regenerate initramfs
-dracut --force --regenerate-all
+for dir in "\${DIRS[@]}"; do
+    TARGET="\${VAULT}/\${dir}"
+    LINK="\${USER_HOME}/\${dir}"
 
-# Target dataset
-TARGET_DATASET=$(cat /var/tmp/TARGET_DATASET)
+    mkdir -p "\${TARGET}"
+    mkdir -p "\$(dirname "\${LINK}")"
 
-# Set cmdline
-zfs set org.zfsbootmenu:commandline="rw quiet nowatchdog zswap.enabled=0 lsm=landlock,lockdown,yama,integrity,apparmor,bpf audit=1 audit_backlog_limit=8192 maxcpus=1" "${TARGET_DATASET}"
+    if [ -d "\${LINK}" ] && [ ! -L "\${LINK}" ]; then
+        cp -rn "\${LINK}/." "\${TARGET}/" 2>/dev/null || true
+        rm -rf "\${LINK}"
+    fi
 
+    ln -sfn "\${TARGET}" "\${LINK}"
+done
+SCRIPT
+chmod +x /usr/local/bin/link-vault.sh
 
-# ─── User ──────────────────────────────────────────────────────
-user=$(cat /var/tmp/TARGET_USER)
+# Ensure vault ownership and create symlinks for ${USERNAME}
+mkdir -p "${VAULT_MNT}"
+#chown -R "${USER_UID}:${USER_GID}" "${VAULT_MNT}"
+chown "${USER_UID}:${USER_GID}" "${VAULT_MNT}"
+su - "${USERNAME}" -c "/usr/local/bin/link-vault.sh"
+chown -R "${USER_UID}:${USER_GID}" "/home/${USERNAME}"
 
-# Add user for empty user directory
-useradd -M -d /home/${user} -s /bin/bash ${user}
-groupadd -r audit
-usermod -aG sudo,audit ${user}
-cp -rT /etc/skel /home/"${user}"
-chown -R "${user}":"${user}" /home/"${user}"
-zfs allow ${user} compression,mountpoint,create,mount,snapshot,destroy,send,receive,hold,release "${TARGET_DATASET}/home/${user}"
-
-#useradd -m -s /bin/bash -G sudo admin
-
-# Cleanup
-apt-get autoremove -y
-apt-get clean
-rm -rf /var/lib/apt/lists/*
+# Allow wheel group sudo access
+echo "%wheel ALL=(ALL:ALL) ALL" > /etc/sudoers.d/10-wheel
+chmod 440 /etc/sudoers.d/10-wheel
 CHROOT
 
 # Set root passwd
