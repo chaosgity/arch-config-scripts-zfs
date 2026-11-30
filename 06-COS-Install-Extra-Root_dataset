@@ -601,147 +601,88 @@ EOF
 chmod 644 /etc/locale.conf
 echo "Done."
 
-
-# ─── Keyboard ───────────────────────────────────────────────────
-
+# ─── Unified Keyboard & Console Setup (/etc/vconsole.conf) ──────
 echo ""
 echo "═══════════════════════════════════════════════════════════"
-echo "  Keyboard configuration"
+echo "  Keyboard & Console configuration (CachyOS / vconsole.conf)"
 echo "═══════════════════════════════════════════════════════════"
 echo ""
 
-echo "Configure your keyboard: "
-echo "Default: Swiss German keyboard (pc105, ch, guess)"
+echo "Configure your TTY console and XKB keyboard layout:"
+echo "Default: Swiss German (de_CH-latin1 / ch, pc105) + Terminus 16x32 (ter-932n)"
 echo ""
 
-# ─── Keyboard (interactive, chroot via pipe/heredoc) ──────────
-# Open TTY on fd 3 (avoids repeating < /dev/tty on every read)
 exec 3</dev/tty
 
 while true; do
-	echo "Confirm by pressing Enter or typing your choice:"
+    echo "Confirm by pressing Enter or typing your choice:"
 
-	read -rp "XKBMODEL [pc105]: " XKBMODEL <&3
-	XKBMODEL="${XKBMODEL:-pc105}"
+    read -rp "KEYMAP (TTY) [de_CH-latin1]: " VCONSOLE_KEYMAP <&3
+    VCONSOLE_KEYMAP="\${VCONSOLE_KEYMAP:-de_CH-latin1}"
 
-	read -rp "XKBLAYOUT [ch]: " XKBLAYOUT <&3
-	XKBLAYOUT="${XKBLAYOUT:-ch}"
+    read -rp "FONT (TTY) [ter-932n]: " VCONSOLE_FONT <&3
+    VCONSOLE_FONT="\${VCONSOLE_FONT:-ter-932n}"
 
-	read -rp "XKBVARIANT []: " XKBVARIANT <&3
-	XKBVARIANT="${XKBVARIANT:-}"
+    read -rp "XKBMODEL [pc105]: " XKBMODEL <&3
+    XKBMODEL="\${XKBMODEL:-pc105}"
 
-	read -rp "XKBOPTIONS []: " XKBOPTIONS <&3
-	XKBOPTIONS="${XKBOPTIONS:-}"
+    read -rp "XKBLAYOUT [ch]: " XKBLAYOUT <&3
+    XKBLAYOUT="\${XKBLAYOUT:-ch}"
 
-	read -rp "BACKSPACE [guess]: " BACKSPACE <&3
-	BACKSPACE="${BACKSPACE:-guess}"
+    read -rp "XKBVARIANT []: " XKBVARIANT <&3
+    XKBVARIANT="\${XKBVARIANT:-}"
 
-	echo ""
-	echo "  XKBMODEL=  $XKBMODEL"
-	echo "  XKBLAYOUT= $XKBLAYOUT"
-	echo "  XKBVARIANT=$XKBVARIANT"
-	echo "  XKBOPTIONS=$XKBOPTIONS"
-	echo "  BACKSPACE= $BACKSPACE"
-	echo ""
-	read -rp "Apply? [y/N]: " confirm <&3
+    read -rp "XKBOPTIONS []: " XKBOPTIONS <&3
+    XKBOPTIONS="\${XKBOPTIONS:-}"
 
-    if [[ "$confirm" =~ ^[Yy]$ ]]; then
+    echo ""
+    echo "  KEYMAP=     \$VCONSOLE_KEYMAP"
+    echo "  FONT=       \$VCONSOLE_FONT"
+    echo "  XKBMODEL=   \$XKBMODEL"
+    echo "  XKBLAYOUT=  \$XKBLAYOUT"
+    echo "  XKBVARIANT= \$XKBVARIANT"
+    echo "  XKBOPTIONS= \$XKBOPTIONS"
+    echo ""
+    read -rp "Apply? [y/N]: " confirm <&3
+
+    if [[ "\$confirm" =~ ^[Yy]$ ]]; then
         break
     fi
     echo "Re-entering..."
     echo ""
 done
 
-exec 3<&-   # close fd 3
+exec 3<&-
 
-cat <<EOF > /etc/default/keyboard
-# KEYBOARD CONFIGURATION FILE
-# Consult the keyboard(5) manual page.
-# Command: man 5 keyboard
+# Write unified /etc/vconsole.conf (used by systemd-vconsole-setup, mkinitcpio, and localectl)
+{
+    printf '%s\n' \
+        "# CONSOLE & KEYBOARD CONFIGURATION FILE" \
+        "# Consult the vconsole.conf(5) manual page." \
+        "KEYMAP=\${VCONSOLE_KEYMAP}" \
+        "FONT=\${VCONSOLE_FONT}" \
+        "XKBMODEL=\${XKBMODEL}" \
+        "XKBLAYOUT=\${XKBLAYOUT}"
+    [[ -n "\$XKBVARIANT" ]] && printf 'XKBVARIANT=%s\n' "\${XKBVARIANT}"
+    [[ -n "\$XKBOPTIONS" ]] && printf 'XKBOPTIONS=%s\n' "\${XKBOPTIONS}"
+} > /etc/vconsole.conf
 
-XKBMODEL="$XKBMODEL"
-XKBLAYOUT="$XKBLAYOUT"
-XKBVARIANT="$XKBVARIANT"
-XKBOPTIONS="$XKBOPTIONS"
-BACKSPACE="$BACKSPACE"
-EOF
+# Also write X11/display-manager drop-in so greetd and XWayland inherit the exact XKB layout
+mkdir -p /etc/X11/xorg.conf.d
+{
+    printf '%s\n' \
+        'Section "InputClass"' \
+        '        Identifier "system-keyboard"' \
+        '        MatchIsKeyboard "on"' \
+        "        Option \"XkbLayout\" \"\${XKBLAYOUT}\"" \
+        "        Option \"XkbModel\" \"\${XKBMODEL}\""
+    [[ -n "\$XKBVARIANT" ]] && printf '        Option "XkbVariant" "%s"\n' "\${XKBVARIANT}"
+    [[ -n "\$XKBOPTIONS" ]] && printf '        Option "XkbOptions" "%s"\n' "\${XKBOPTIONS}"
+    printf '%s\n' 'EndSection'
+} > /etc/X11/xorg.conf.d/00-keyboard.conf
 
-echo "Done. Keymap will apply on first boot."
+echo "Done. Keyboard and console settings written for first boot."
 
-# Set console keymap (virtual console / TTY)
-#localectl set-keymap ch
-#loadkeys ch 
-
-# Set X11/Wayland keymap with pc105 model (for graphical sessions)
-#localectl set-x11-keymap ch pc105
-
-## Verify
-#localectl status
-
-# ─── Console setup ──────────────────────────────────────────────
-
-echo ""
-echo "═══════════════════════════════════════════════════════════"
-echo "  Console setup"
-echo "═══════════════════════════════════════════════════════════"
-echo ""
-
-echo "Configure your console: "
-echo "Default: Console font – HiDPI (Terminus 16x32, UTF-8, Lat15)"
-echo ""
-
-# Open TTY on fd 3 (avoids repeating < /dev/tty on every read)
-exec 3</dev/tty
-
-while true; do
-	echo "Confirm by pressing Enter or typing your choice:"
-
-	read -rp "ACTIVE_CONSOLES [/dev/tty[1-6]]: " ACTIVE_CONSOLES <&3
-	ACTIVE_CONSOLES="${ACTIVE_CONSOLES:-/dev/tty[1-6]}"
-
-	read -rp "CHARMAP [UTF-8]: " CHARMAP <&3
-	CHARMAP="${CHARMAP:-UTF-8}"
-
-	read -rp "CODESET [Lat15]: " CODESET <&3
-	CODESET="${CODESET:-Lat15}"
-
-	read -rp "FONTFACE [Terminus]: " FONTFACE <&3
-	FONTFACE="${FONTFACE:-Terminus}"
-
-	read -rp "FONTSIZE [16x32]: " FONTSIZE <&3
-	FONTSIZE="${FONTSIZE:-16x32}"
-
-	echo ""
-	echo "  ACTIVE_CONSOLES=  $ACTIVE_CONSOLES"
-	echo "  CHARMAP=          $CHARMAP"
-	echo "  CODESET=          $CODESET"
-	echo "  FONTFACE=         $FONTFACE"
-	echo "  FONTSIZE=         $FONTSIZE"
-	echo ""
-	read -rp "Apply? [y/N]: " confirm <&3
-
-    if [[ "$confirm" =~ ^[Yy]$ ]]; then
-        break
-    fi
-    echo "Re-entering..."
-    echo ""
-done
-
-exec 3<&-   # close fd 3
-
-cat <<EOF > /etc/default/console-setup
-# CONSOLE CONFIGURATION FILE
-# Consult the console-setup(5) manual page.
-# Command: man 5 console-setup
-
-ACTIVE_CONSOLES="$ACTIVE_CONSOLES"
-CHARMAP="$CHARMAP"
-CODESET="$CODESET"
-FONTFACE="$FONTFACE"
-FONTSIZE="$FONTSIZE"
-EOF
-
-echo "Done. Console-setup will apply on first boot."
 
 # ─── Install ZFS + dracut + kernel ─────────────────────────────
 # 26.04: dracut is the default initramfs generator (no initramfs-tools)
