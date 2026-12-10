@@ -13,6 +13,24 @@ TARGET_MNT="/mnt"
 VAULT_DATASET="${POOL}/DATA/vault"
 VAULT_MNT="/mnt/data"
 
+# Recommended zfs_arc_max Values for 64 GB RAM:
+
+# a) Dedicated File Server / NAS (Default: 50% of whole RAM):
+# Recommended Cap: 32 GiB; Value in Bytes (zfs_arc_max=): 34359738368
+# Leaves 32 GiB for the OS while maximizing read speeds for storage pools.
+
+# b) General Workstation / Gaming
+# Recommended Cap: 16 GiB; Value in Bytes (zfs_arc_max=): 17179869184
+# Gives fast filesystem caching while keeping 48 GiB free for heavy apps and games.
+
+# c) VM Host / Hypervisor
+# Recommended Cap: 8 GiB; Value in Bytes (zfs_arc_max=): 8589934592
+# Prevents ZFS from competing with guest virtual machines for dedicated memory.
+
+# d) Heavy Database Server
+# Recommended Cap: 4 GiB; Value in Bytes (zfs_arc_max=): 4294967296
+# Stops ZFS from double-caching data that engines like PostgreSQL already keep in RAM.
+
 # ZFS ARC Speicherlimit in Bytes (8 GB = 8589934592)
 ZFS_ARC_MAX="8589934592"
 
