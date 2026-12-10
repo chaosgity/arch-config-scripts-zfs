@@ -14,6 +14,7 @@ VAULT_DATASET="${POOL}/DATA/vault"
 VAULT_MNT="/mnt/data"
 
 # Recommended zfs_arc_max Values for 64 GB RAM:
+# (Prevents memory starvation; Reduces Out-of-Memory (OOM) crashes; Avoids double caching)
 
 # a) Dedicated File Server / NAS (Default: 50% RAM limit without settings of zfs_arc_max values):
 # Recommended Cap: 32 GiB; Value in Bytes (zfs_arc_max=): 34359738368
