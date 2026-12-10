@@ -46,9 +46,9 @@ USERNAME="chaos"
 USER_UID="1000"
 USER_GID="1000"
 
-# ==========================================
+# =====================================================
 # 0. SETTING UP THE ARCHZFS REPOSITORY ON THE LIVE ISO
-# ==========================================
+# =====================================================
 echo "==> Configuring [archzfs] repository on Live ISO..."
 if ! grep -q "^\[archzfs\]" /etc/pacman.conf; then
   pacman-key --recv-keys F75D9D76 --keyserver ://ubuntu.com
@@ -364,13 +364,9 @@ echo "==> Symlinking systemd-resolved stub..."
 rm -f "${TARGET_MNT}/etc/resolv.conf"
 ln -s /run/systemd/resolve/stub-resolv.conf "${TARGET_MNT}/etc/resolv.conf"
 
-#==========================================
-
-
-#6. SET PASSWORDS & CLEAN EXPORT
-
-
-#==========================================
+# ==========================================
+# 6. SET PASSWORDS & CLEAN EXPORT
+# ==========================================
 
 echo "==> Set ROOT password for Arch Linux:"
 arch-chroot "${TARGET_MNT}" passwd
@@ -381,6 +377,6 @@ zfs snapshot -r "${POOL}/ROOT/${BE_NAME}@fresh-install"
 echo "==> Unmounting and exporting ${POOL}..."
 zfs umount -a
 zpool export "${POOL}"
-echo "=========================================="
+echo "================================================================"
 echo "Done! Reboot and select ${POOL}/ROOT/${BE_NAME} in ZFSBootMenu."
-echo "=========================================="
+echo "================================================================"
