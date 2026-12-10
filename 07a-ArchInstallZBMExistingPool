@@ -5,11 +5,11 @@ set -euo pipefail
 # CONFIGURATION VARIABLES (Edit as needed)
 # ==========================================
 POOL="zroot"
-SRC_DATASET="zroot/ROOT/ubu0"   # Dein bestehendes Ubuntu-BE (für Keyfile & HostID)
+SRC_DATASET="zroot/ROOT/ubu0"   # Your existing Ubuntu BE (for key file & HostID)
 BE_NAME="arch0"
 TARGET_MNT="/mnt"
 
-# Persistenter gemeinsamer Vault über alle Boot-Environments hinweg
+# A persistent shared vault across all boot environments
 VAULT_DATASET="${POOL}/DATA/vault"
 VAULT_MNT="/mnt/data"
 
@@ -32,7 +32,7 @@ VAULT_MNT="/mnt/data"
 # Recommended Cap: 4 GiB; Value in Bytes (zfs_arc_max=): 4294967296
 # Stops ZFS from double-caching data that engines like PostgreSQL already keep in RAM.
 
-# ZFS ARC Speicherlimit in Bytes (8 GB = 8589934592)
+# ZFS ARC storage limit in bytes (8 GB = 8589934592)
 ZFS_ARC_MAX="8589934592"
 
 HOSTNAME="arch-zfs"
@@ -47,7 +47,7 @@ USER_UID="1000"
 USER_GID="1000"
 
 # ==========================================
-# 0. ARCHZFS REPOSITORY AUF DEM LIVE-ISO EINRICHTEN
+# 0. SETTING UP THE ARCHZFS REPOSITORY ON THE LIVE ISO
 # ==========================================
 echo "==> Configuring [archzfs] repository on Live ISO..."
 if ! grep -q "^\[archzfs\]" /etc/pacman.conf; then
@@ -77,7 +77,7 @@ zpool set cachefile=none "${POOL}"
 echo "==> Unlocking '${POOL}' (enter your pool passphrase)..."
 zfs load-key -L prompt "${POOL}"
 
-# Hardcodierte keysource auf Pool-Root bereinigen, damit jedes OS sein eigenes Keyfile nutzt
+# Remove the hard-coded keysource from the pool root so that each OS uses its own keyfile
 zfs inherit org.zfsbootmenu:keysource "${POOL}" || true
 zfs set org.zfsbootmenu:keysource="${SRC_DATASET}" "${SRC_DATASET}"
 zfs set canmount=off "${POOL}/ROOT"
@@ -90,7 +90,7 @@ zfs create -o mountpoint=/ -o canmount=noauto "${POOL}/ROOT/${BE_NAME}"
 zfs create -o canmount=noauto "${POOL}/ROOT/${BE_NAME}/home"
 zfs create -o canmount=noauto "${POOL}/ROOT/${BE_NAME}/home/${USERNAME}"
 
-# Sicherstellen, dass der gemeinsame Vault existiert (auto-mounted auf allen OSes)
+# Ensure that the shared vault exists (auto-mounted on all operating systems)
 if ! zfs list "${POOL}/DATA" &>/dev/null; then
   zfs create -o mountpoint=none -o canmount=off "${POOL}/DATA"
 fi
@@ -99,7 +99,7 @@ if ! zfs list "${VAULT_DATASET}" &>/dev/null; then
   zfs create -o mountpoint="${VAULT_MNT}" -o canmount=on "${VAULT_DATASET}"
 fi
 
-# ZFSBootMenu-Eigenschaften für Arch Linux setzen
+# Set ZFSBootMenu Properties for Arch Linux
 zfs set org.zfsbootmenu:keysource="${POOL}/ROOT/${BE_NAME}" "${POOL}/ROOT/${BE_NAME}"
 zfs set org.zfsbootmenu:rootprefix="root=ZFS=" "${POOL}/ROOT/${BE_NAME}"
 zfs set org.zfsbootmenu:commandline="rw quiet nowatchdog" "${POOL}/ROOT/${BE_NAME}"
@@ -135,7 +135,7 @@ pacstrap -K "${TARGET_MNT}" \
   zfs-dkms zfs-utils \
   iwd sudo nano vim git curl jq terminus-font
 
-# Konfigurierte pacman.conf (inkl. [archzfs]) ins Zielsystem übernehmen
+# Apply the configured pacman.conf (including [archzfs]) to the target system
 cp /etc/pacman.conf "${TARGET_MNT}/etc/pacman.conf"
 
 # ==========================================
@@ -151,7 +151,7 @@ pacman-key --lsign-key F75D9D76
 ln -sf "/usr/share/zoneinfo/${TIMEZONE}" /etc/localtime
 hwclock --systohc
 
-# Gemischtes Locale (en_US Sprache + de_CH Formate) & Schweizerdeutsche TTY-Konsole
+# Mixed locale (en_US language + de_CH formats) & Swiss German TTY console
 for loc in \$(printf "%s\n" "${LOCALE_LANGUAGE}" "${LOCALE_SETTING}" | sort -u); do
     sed -i "s/^# *\(\${loc}\)/\1/" /etc/locale.gen
 done
@@ -185,18 +185,18 @@ cat <<HOSTS > /etc/hosts
 ::1         localhost ip6-localhost ip6-loopback
 HOSTS
 
-# ZFS ARC Speicherlimit festlegen (wird vom mkinitcpio modconf-Hook übernommen)
+# Set the ZFS ARC storage limit (taken over by the mkinitcpio modconf hook)
 mkdir -p /etc/modprobe.d
 echo "options zfs zfs_arc_max=${ZFS_ARC_MAX}" > /etc/modprobe.d/zfs.conf
 
-# mkinitcpio.conf konfigurieren:
-# 1) zroot.key und hostid einbetten (automatisches Entsperren ohne zpool.cache)
-# 2) 'zfs'-Hook vor 'filesystems' einfügen und 'fsck' entfernen
+# Configure mkinitcpio.conf:
+# 1) Embed zroot.key and hostid (automatic unlocking without zpool.cache)
+# 2) Insert the ‘zfs’ hook before ‘filesystems’ and remove 'fsck'
 sed -i 's|^FILES=(.*)|FILES=(/etc/zfs/zroot.key /etc/hostid)|' /etc/mkinitcpio.conf
 sed -i 's/ fsck//g' /etc/mkinitcpio.conf
 sed -i 's/\bfilesystems\b/zfs filesystems/' /etc/mkinitcpio.conf
 
-# Post-Hook erstellen, damit das Initramfs auf 0600 (nur root) geschützt bleibt
+# Create a post-hook to ensure that the initramfs remains protected at 0600 (root only)
 mkdir -p /etc/initcpio/post
 cat <<'POSTHOOK' > /etc/initcpio/post/99-secure-initramfs
 #!/usr/bin/env bash
@@ -206,10 +206,10 @@ fi
 POSTHOOK
 chmod +x /etc/initcpio/post/99-secure-initramfs
 
-# Initramfs bauen
+# Building an initramfs
 mkinitcpio -P
 
-# Veraltete zpool.cache entfernen und ZFS-Dienste aktivieren
+# Remove the outdated zpool.cache and enable ZFS services
 rm -f /etc/zfs/zpool.cache
 systemctl enable \
   zfs.target \
@@ -218,7 +218,7 @@ systemctl enable \
   zfs-mount.service \
   zfs-zed.service
 
-# systemd-networkd konfigurieren (Dual-Stack IPv4 + IPv6)
+# Configuring systemd-networkd (Dual-Stack IPv4 + IPv6)
 mkdir -p /etc/systemd/network
 
 cat > /etc/systemd/network/10-enX.network <<'NETWORK'
@@ -272,7 +272,7 @@ NETWORK
 systemctl enable systemd-networkd
 systemctl disable systemd-networkd-wait-online
 
-# iwd konfigurieren (nur Authentifizierung; IPv4/IPv6 übernimmt systemd-networkd)
+# Configure iwd (authentication only; systemd-networkd handles IPv4/IPv6)
 mkdir -p /etc/iwd
 cat > /etc/iwd/main.conf <<'NETWORK'
 [General]
@@ -281,7 +281,7 @@ EnableNetworkConfiguration=false
 NETWORK
 systemctl enable iwd
 
-# systemd-resolved mit IPv4 + IPv6 DNS-Servern konfigurieren
+# Configuring systemd-resolved with IPv4 and IPv6 DNS servers
 mkdir -p /etc/systemd/resolved.conf.d
 cat > /etc/systemd/resolved.conf.d/dns.conf <<'NETWORK'
 [Resolve]
@@ -290,7 +290,7 @@ FallbackDNS=8.8.8.8 2001:4860:4860::8888
 NETWORK
 systemctl enable systemd-resolved
 
-# zfs-list.cache für systemd zfs-mount-generator befüllen
+# Populate `zfs-list.cache` for the systemd `zfs-mount-generator`
 mkdir -p /etc/zfs/zfs-list.cache
 touch "/etc/zfs/zfs-list.cache/${POOL}"
 zed -F &
@@ -302,16 +302,16 @@ zfs set canmount=on "${VAULT_DATASET}"
 sleep 1
 kill "\${ZED_PID}" || true
 
-# /mnt-Präfix aus zfs-list.cache entfernen
+# Remove the /mnt prefix from zfs-list.cache
 sed -i "s|${TARGET_MNT}||g" "/etc/zfs/zfs-list.cache/${POOL}"
 
-# Benutzer & Gruppe (1000:1000) ohne Home-Erstellung (-M) anlegen
+# Create a user and group (1000:1000) without creating a home directory (-M)
 groupadd -g "${USER_GID}" "${USERNAME}"
 useradd -M -u "${USER_UID}" -g "${USER_GID}" -G wheel -d "/home/${USERNAME}" -s /bin/bash "${USERNAME}"
 cp -rT /etc/skel "/home/${USERNAME}"
 chown -R "${USER_UID}:${USER_GID}" "/home/${USERNAME}"
 
-# Wiederverwendbares Vault-Linking-Skript für zukünftige geklonte Boot-Environments
+# Reusable Vault linking script for future cloned boot environments
 cat <<'SCRIPT' > /usr/local/bin/link-vault.sh
 #!/usr/bin/env bash
 set -euo pipefail
@@ -346,19 +346,19 @@ done
 SCRIPT
 chmod +x /usr/local/bin/link-vault.sh
 
-# Vault-Berechtigungen prüfen und Symlinks für ${USERNAME} anlegen
+# Check Vault permissions and create symlinks for ${USERNAME}
 mkdir -p "${VAULT_MNT}"
 chown "${USER_UID}:${USER_GID}" "${VAULT_MNT}"
 su - "${USERNAME}" -c "/usr/local/bin/link-vault.sh"
 chown -R "${USER_UID}:${USER_GID}" "/home/${USERNAME}"
 
-# sudo für wheel-Gruppe erlauben
+# Allow sudo for the wheel group
 
 echo "%wheel ALL=(ALL:ALL) ALL" > /etc/sudoers.d/10-wheel
 chmod 440 /etc/sudoers.d/10-wheel
 EOF
 
-# systemd-resolved Stub ausserhalb von chroot verlinken
+# Link the systemd-resolved stub outside of chroot
 
 echo "==> Symlinking systemd-resolved stub..."
 rm -f "${TARGET_MNT}/etc/resolv.conf"
