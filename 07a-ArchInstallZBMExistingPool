@@ -15,7 +15,7 @@ VAULT_MNT="/mnt/data"
 
 # Recommended zfs_arc_max Values for 64 GB RAM:
 
-# a) Dedicated File Server / NAS (Default: 50% of whole RAM):
+# a) Dedicated File Server / NAS (Default: 50% RAM limit without settings of zfs_arc_max values):
 # Recommended Cap: 32 GiB; Value in Bytes (zfs_arc_max=): 34359738368
 # Leaves 32 GiB for the OS while maximizing read speeds for storage pools.
 
