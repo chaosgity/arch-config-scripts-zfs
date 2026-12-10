@@ -38,7 +38,8 @@ HOSTNAME="arch-zfs"
 TIMEZONE="Europe/Zurich"
 LOCALE_LANGUAGE="en_US.UTF-8"
 LOCALE_SETTING="de_CH.UTF-8"
-KEYMAP="de_CH-latin1"  # (Examples: sg-latin1, de-latin1,fr_CH-latin1, fr_CH, fr-latin9, 
+KEYMAP="de_CH-latin1"  # (Examples: sg-latin1, de-latin1, fr_CH-latin1, fr_CH, fr-latin9, it, us, uk)
+
 FONT="ter-132n"
 
 USERNAME="chaos"
