@@ -95,7 +95,7 @@ pacstrap -K "${TARGET_MNT}" \
   base base-devel \
   linux-cachyos linux-cachyos-zfs linux-firmware \
   amd-ucode intel-ucode \
-  zfs-utils efibootmgr \
+  zfs-utils \
   iwd sudo nano vim terminus-font git \
   cachyos-keyring cachyos-mirrorlist cachyos-v3-mirrorlist cachyos-v4-mirrorlist
 
