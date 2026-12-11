@@ -49,18 +49,38 @@ USER_GID="1000"
 # =====================================================
 # 0. SETTING UP THE ARCHZFS REPOSITORY ON THE LIVE ISO
 # =====================================================
-echo "==> Configuring [archzfs] repository on Live ISO..."
+echo "==> Increase Live ISO storage (cowspace)..."
+mount -o remount,size=2G /run/archiso/cowspace
+
+# Safely Construct URLs from Individual Parts
+GH_HOST="github.com"
+GH_PATH="archzfs/archzfs/releases/download/experimental"
+ARCHZFS_URL="https://${GH_HOST}/${GH_PATH}"
+
+ARCHIVE_HOST="archive.archlinux.org"
+KERNEL_VER=$(uname -r | sed 's/-arch/.arch/')
+HEADERS_URL="https://${ARCHIVE_HOST}/packages/l/linux-headers/linux-headers-${KERNEL_VER}-x86_64.pkg.tar.zst"
+
+echo "==> Configure the [archzfs] repository on the Live ISO..."
 if ! grep -q "^\[archzfs\]" /etc/pacman.conf; then
-  pacman-key --recv-keys F75D9D76 --keyserver ://ubuntu.com
-  pacman-key --lsign-key F75D9D76
-  cat <<'REPO' >> /etc/pacman.conf
+  pacman-key --recv-keys 3A9917BF0DED5C13F69AC68FABEC0A1208037BE9 --keyserver hkps://keyserver.ubuntu.com
+  pacman-key --lsign-key 3A9917BF0DED5C13F69AC68FABEC0A1208037BE9
+  cat <<REPO >> /etc/pacman.conf
 
 [archzfs]
-Server = https://archzfs.com
-Server = https://sum7.eu
+SigLevel = Required
+Server = ${ARCHZFS_URL}
 REPO
 fi
+
 pacman -Sy
+
+echo "==> Install the live ISO, linux-headers, and zfs-dkms..."
+pacman -U --noconfirm "$HEADERS_URL"
+pacman -S --noconfirm zfs-dkms zfs-utils
+
+echo "==> Loading ZFS kernel module..."
+modprobe zfs
 
 # ==========================================
 # 1. IMPORT & UNLOCK ENCRYPTED ZFS POOL
@@ -143,9 +163,31 @@ cp /etc/pacman.conf "${TARGET_MNT}/etc/pacman.conf"
 # ==========================================
 echo "==> Entering chroot to configure system..."
 arch-chroot "${TARGET_MNT}" /bin/bash -euo pipefail <<EOF
-# ArchZFS Key im Zielsystem importieren & signieren
-pacman-key --recv-keys F75D9D76 --keyserver ://ubuntu.com
-pacman-key --lsign-key F75D9D76
+
+  ### Reinitialize the keyring
+  rm -Rf /etc/pacman.d/gnupg
+  pacman-key --init
+  pacman-key --populate archlinux
+
+  # Import and Sign the Latest ArchZFS GitHub Release Key
+  pacman-key --recv-keys 3A9917BF0DED5C13F69AC68FABEC0A1208037BE9 --keyserver hkps://keyserver.ubuntu.com
+  pacman-key --lsign-key 3A9917BF0DED5C13F69AC68FABEC0A1208037BE9
+
+  # Add the ArchZFS Repository
+  if ! grep -q "^\[archzfs\]" /etc/pacman.conf; then
+    cat <<EOSF >> /etc/pacman.conf
+
+[archzfs]
+SigLevel = Required
+Server = https://github.com/archzfs/archzfs/releases/download/experimental
+EOSF
+  fi
+
+  # Update the databases and install ZFS for Linux LTS
+  pacman -Sy --noconfirm archlinux-keyring
+  pacman-key --populate archlinux
+  pacman -Syu --noconfirm linux-lts-headers zfs-dkms zfs-utils
+
 
 # Timezone & Hardware Clock
 ln -sf "/usr/share/zoneinfo/${TIMEZONE}" /etc/localtime
